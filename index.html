@@ -1,0 +1,463 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <title>家庭健康數據庫</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" />
+  <style>
+    .scrollbar-hide::-webkit-scrollbar { display: none; }
+    .scrollbar-hide { -ms-overflow-style: none; scrollbar-width: none; }
+    .material-symbols-outlined { vertical-align: text-bottom; }
+    body { -webkit-tap-highlight-color: transparent; background-color: #f8fafc; }
+  </style>
+</head>
+<body class="bg-slate-50">
+  <div id="root"></div>
+  <script type="text/babel">
+    const { useState, useRef, useEffect } = React;
+    const Icon = ({ name, size = 24, className = "" }) => (
+      <span className={`material-symbols-outlined ${className}`} style={{ fontSize: `${size}px`, lineHeight: 1 }}>{name}</span>
+    );
+
+    const initialMockData = { "老爸": [], "老媽": [], "尼上": [], "Bigi": [] };
+
+    // ==========================================
+    // ⚠️ 1. 這裡請貼上您最新的 Apps Script 網址
+    // ==========================================
+    const GOOGLE_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbzK0ZiqKtpG9ebOcmRGM0Zi8cOq4QpxSHOCwGEpLBM6bY-1LQ1q6REiVl5raW5Hbh5h/exec';
+    
+    // ==========================================
+    // ⚠️ 2. 這裡填入您的 Gemini API Key 
+    // ==========================================
+    const apiKey = "AIzaSyB765ocfz4QpEm69fusWgPqCb1eW9TVyq8"; 
+
+    const SmartRecommendations = ({ data }) => {
+      if (!data) return null;
+      const sorted = [...data].sort((a, b) => new Date(b.date) - new Date(a.date));
+      let lastLungCT = null; let lastGastro = null;
+      for (const record of sorted) {
+        const keys = Object.keys(record.metrics || {});
+        if (!lastLungCT && keys.some(k => k.includes('肺部CT') || k.includes('電腦斷層'))) lastLungCT = record.date;
+        if (!lastGastro && keys.some(k => k.includes('腸胃鏡') || k.includes('大腸鏡') || k.includes('胃鏡'))) lastGastro = record.date;
+      }
+      const msPerYear = 1000 * 60 * 60 * 24 * 365.25;
+      const rules = [
+        { name: '肺部CT', interval: 2, lastDate: lastLungCT },
+        { name: '腸胃鏡', interval: 5, lastDate: lastGastro }
+      ];
+      return (
+        <div className="bg-white p-5 rounded-3xl shadow-[0_8px_30px_rgb(0,0,0,0.04)] border border-slate-100 mb-6">
+          <h3 className="text-base font-extrabold text-slate-800 flex items-center gap-2 mb-4"><Icon name="stethoscope" size={22} className="text-blue-500" /> 年度檢查智能建議</h3>
+          <div className="space-y-3">
+            {rules.map(rule => {
+              let isUrgent = false; let msg = '';
+              if (!rule.lastDate) { isUrgent = true; msg = '從未有紀錄，建議安排檢查'; } 
+              else {
+                const years = (new Date() - new Date(rule.lastDate)) / msPerYear;
+                if (years >= rule.interval) { isUrgent = true; msg = `已超過 ${rule.interval} 年未檢 (上次: ${rule.lastDate})`; } 
+                else { msg = `尚在安全期內 (上次: ${rule.lastDate})`; }
+              }
+              return (
+                <div key={rule.name} className={`flex items-start gap-3.5 p-4 rounded-2xl border transition-colors ${isUrgent ? 'bg-orange-50/50 border-orange-100' : 'bg-emerald-50/30 border-emerald-100/60'}`}>
+                  {isUrgent ? <Icon name="warning" size={24} className="text-orange-500 shrink-0 mt-0.5" /> : <Icon name="health_and_safety" size={24} className="text-emerald-500 shrink-0 mt-0.5" />}
+                  <div>
+                    <div className={`font-bold text-sm ${isUrgent ? 'text-orange-800' : 'text-emerald-800'}`}>{rule.name} <span className="text-xs font-medium opacity-60 ml-1">(建議每{rule.interval}年)</span></div>
+                    <div className={`text-xs mt-1.5 font-medium ${isUrgent ? 'text-orange-600' : 'text-emerald-600'}`}>{msg}</div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      );
+    };
+
+    const LineChart = ({ data, dataKey, title, color, unit }) => {
+      if (!data || data.length === 0) return <div className="p-5 text-slate-400 text-sm bg-white rounded-3xl shadow-[0_8px_30px_rgb(0,0,0,0.04)] border border-slate-100 mb-4 text-center">暫無資料</div>;
+      const validData = data.filter(d => typeof d.metrics?.[dataKey] === 'number');
+      if (validData.length === 0) return null;
+      const values = validData.map(d => d.metrics[dataKey]);
+      const max = Math.max(...values) * 1.1; const min = Math.max(0, Math.min(...values) * 0.9);
+      const range = max - min || 1; const width = 300; const height = 120; const paddingX = 20; const paddingY = 25;
+      const points = validData.map((d, i) => {
+        const x = (i / (validData.length - 1 || 1)) * (width - paddingX * 2) + paddingX;
+        const y = height - paddingY - ((d.metrics[dataKey] - min) / range) * (height - paddingY * 2);
+        return { x, y, recordDate: d.date, value: d.metrics[dataKey] };
+      });
+      const polylinePoints = points.map(p => `${p.x},${p.y}`).join(' ');
+      return (
+        <div className="bg-white p-5 rounded-3xl shadow-[0_8px_30px_rgb(0,0,0,0.04)] border border-slate-100 mb-4 transition-all hover:shadow-md">
+          <div className="flex justify-between items-center mb-5"><h3 className="text-sm font-extrabold text-slate-700 flex items-center gap-2">{title}</h3><span className="text-xs font-bold text-slate-400 bg-slate-50 px-2 py-1 rounded-md">{unit || '數值'}</span></div>
+          <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-auto overflow-visible">
+            <line x1={paddingX} y1={height - paddingY} x2={width - paddingX} y2={height - paddingY} stroke="#f1f5f9" strokeWidth="1.5" />
+            <line x1={paddingX} y1={paddingY} x2={width - paddingX} y2={paddingY} stroke="#f1f5f9" strokeWidth="1.5" strokeDasharray="4 4" />
+            <polyline points={polylinePoints} fill="none" stroke={color} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+            {points.map((p, i) => (
+                <g key={i}>
+                  <circle cx={p.x} cy={p.y} r="4.5" fill="#fff" stroke={color} strokeWidth="2.5" />
+                  <text x={p.x} y={p.y - 12} fontSize="11" fontWeight="800" textAnchor="middle" fill="#334155">{p.value}</text>
+                  <text x={p.x} y={height - 2} fontSize="10" fontWeight="600" textAnchor="middle" fill="#94a3b8">{p.recordDate.substring(0, 4)}</text>
+                </g>
+            ))}
+          </svg>
+        </div>
+      );
+    };
+
+    const HistoryList = ({ data }) => {
+      const [expandedId, setExpandedId] = useState(null);
+      if (!data || data.length === 0) return null;
+      const sortedData = [...data].sort((a, b) => new Date(b.date) - new Date(a.date));
+      return (
+        <div className="mt-8 space-y-4 pb-6">
+          <h2 className="text-lg font-extrabold text-slate-800 flex items-center gap-2 mb-4"><Icon name="history" size={22} className="text-blue-500"/> 歷年檢查明細</h2>
+          {sortedData.map((record, idx) => {
+            const isExpanded = expandedId === idx;
+            const metricsCount = Object.keys(record.metrics || {}).length;
+            return (
+              <div key={idx} className="bg-white rounded-3xl shadow-[0_4px_20px_rgb(0,0,0,0.03)] border border-slate-100 overflow-hidden transition-all">
+                <button onClick={() => setExpandedId(isExpanded ? null : idx)} className="w-full p-5 flex justify-between items-center text-left hover:bg-slate-50 transition-colors">
+                  <div>
+                    <div className="font-extrabold text-slate-800 text-base">{record.date}</div>
+                    <div className="text-xs text-slate-500 mt-2 flex items-center gap-2.5">
+                       <span className="bg-blue-50/80 text-blue-600 px-2.5 py-1 rounded-lg font-bold">{record.hospital || '未記錄醫院'}</span>
+                       <span className="font-medium text-slate-400">共 {metricsCount} 項紀錄</span>
+                    </div>
+                  </div>
+                  <div className={`p-2 rounded-full transition-colors ${isExpanded ? 'bg-blue-50 text-blue-600' : 'bg-slate-50 text-slate-400'}`}><Icon name={isExpanded ? "expand_less" : "expand_more"} size={22} /></div>
+                </button>
+                {isExpanded && (
+                  <div className="px-5 pb-5 pt-2 bg-slate-50/50">
+                     <div className="grid grid-cols-2 gap-y-4 gap-x-5 border-t border-slate-100 pt-4">
+                        {Object.entries(record.metrics || {}).map(([k, v]) => (
+                           <div key={k} className="flex flex-col">
+                             <span className="text-[11px] font-medium text-slate-400 mb-1">{k}</span>
+                             <span className={`text-sm font-extrabold ${typeof v === 'string' && v.includes('異常') ? 'text-rose-500' : 'text-slate-700'}`}>{v}</span>
+                           </div>
+                        ))}
+                     </div>
+                  </div>
+                )}
+              </div>
+            )
+          })}
+        </div>
+      );
+    };
+
+    function App() {
+      const [activeTab, setActiveTab] = useState('dashboard');
+      const [familyData, setFamilyData] = useState(initialMockData);
+      
+      const [isLoadingData, setIsLoadingData] = useState(true);
+      const [selectedMember, setSelectedMember] = useState('Bigi');
+      const [selectedImages, setSelectedImages] = useState([]); 
+      const [isAnalyzing, setIsAnalyzing] = useState(false);
+      const [parsedData, setParsedData] = useState(null);
+      const [uploadStatus, setUploadStatus] = useState('');
+      const [newMetricName, setNewMetricName] = useState('');
+      const [newMetricValue, setNewMetricValue] = useState('');
+      const [retryMessage, setRetryMessage] = useState('');
+
+      // ✨ 新增雙重輸入：相機與相簿的 Ref
+      const cameraInputRef = useRef(null);
+      const galleryInputRef = useRef(null);
+
+      useEffect(() => {
+        const fetchCloudData = async () => {
+          try {
+            if (!GOOGLE_SCRIPT_URL.includes("script.google.com")) { 
+              setIsLoadingData(false); return; 
+            }
+            const res = await fetch(GOOGLE_SCRIPT_URL, { redirect: 'follow' });
+            const text = await res.text(); 
+            if (text.trim().startsWith('<')) {
+              setIsLoadingData(false); return;
+            }
+            try {
+              const json = JSON.parse(text);
+              if (json.status === 'success' && json.data) {
+                const mergedData = { "老爸": [], "老媽": [], "尼上": [], "Bigi": [], ...json.data };
+                setFamilyData(mergedData);
+              }
+            } catch(e) {}
+          } catch (error) {} finally { 
+            setIsLoadingData(false); 
+          }
+        };
+        fetchCloudData();
+      }, []);
+
+      // ✨ 更新照片處理邏輯：改成「累加」而不是「替換」
+      const handleImagesChange = async (e) => {
+        const files = Array.from(e.target.files);
+        if (files.length > 0) {
+          const promises = files.map(file => {
+            return new Promise((resolve) => {
+              const reader = new FileReader();
+              reader.onloadend = () => resolve(reader.result);
+              reader.readAsDataURL(file);
+            });
+          });
+          const base64Images = await Promise.all(promises);
+          
+          // ✨ 把新拍的照片加入到現有的照片陣列中
+          setSelectedImages(prev => [...prev, ...base64Images]);
+          
+          setParsedData(null);
+          setUploadStatus('');
+          setRetryMessage('');
+          
+          // 清空 input 值，讓使用者可以重複選取同一張照片
+          e.target.value = null;
+        }
+      };
+
+      const analyzeImage = async () => {
+        if (selectedImages.length === 0) return;
+        const safeApiKey = apiKey.trim();
+        if (!safeApiKey) { alert("⚠️ 請先在程式碼填寫您的 API Key！"); return; }
+        
+        setIsAnalyzing(true); setUploadStatus(''); setRetryMessage('');
+
+        try {
+          const imageParts = selectedImages.map(imgData => ({ inlineData: { mimeType: "image/jpeg", data: imgData.split(',')[1] } }));
+          const prompt = `
+            這裡有 ${selectedImages.length} 張健康檢查報告。請提取「檢查日期」、「醫院名稱」及「所有健康檢查項目與結果」。
+            ⚠️【嚴格過濾規則】：
+            1. 務必找出照片中「最新（最近）的日期」填入 date 欄位。所有數值只能提取該最新日期下方的數值！
+            2. 若有多個相同名稱的檢查項目，請合併為一個。
+            3. 若該項目沒有數值（空白或 null），請直接濾除不要回傳。
+            請嚴格以 JSON 格式回傳：
+            { "date": "YYYY-MM-DD", "hospital": "醫院名稱(若無請填未記錄)", "metrics": { "尿液比重": "數值" } }
+          `;
+          
+          const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${safeApiKey}`;
+          const payload = JSON.stringify({ contents: [{ role: "user", parts: [ { text: prompt }, ...imageParts ] }] });
+
+          let response;
+          let retries = 3;
+          while (retries > 0) {
+            response = await fetch(apiUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: payload });
+            if (response.status === 503) {
+              retries--;
+              if (retries === 0) throw new Error("伺服器持續塞車，請稍後再試。");
+              setRetryMessage(`伺服器排隊中，自動重試... (剩餘 ${retries} 次)`);
+              await new Promise(r => setTimeout(r, 2500)); 
+              continue;
+            }
+            if (!response.ok) throw new Error(`API 錯誤: ${response.status}`);
+            break; 
+          }
+
+          const result = await response.json();
+          let textContent = result.candidates[0].content.parts[0].text;
+          textContent = textContent.replace(/```json/gi, '').replace(/```/g, '').trim();
+          const extractedData = JSON.parse(textContent);
+          if (!extractedData.date || extractedData.date === "YYYY-MM-DD") extractedData.date = new Date().toISOString().split('T')[0];
+          setParsedData(extractedData);
+          setRetryMessage('');
+          
+        } catch (error) { alert(`分析失敗：${error.message}`); setRetryMessage(''); } finally { setIsAnalyzing(false); }
+      };
+
+      const saveToGoogleSheets = async () => {
+        if (!parsedData) return;
+        setUploadStatus('uploading');
+        
+        const cleanMetrics = {};
+        Object.entries(parsedData.metrics || {}).forEach(([k, v]) => {
+          if (v !== '' && v !== null && v !== undefined) cleanMetrics[k] = v;
+        });
+        
+        const dataToSave = { ...parsedData, metrics: cleanMetrics, member: selectedMember };
+
+        try {
+          await fetch(GOOGLE_SCRIPT_URL, { method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(dataToSave) });
+          
+          setFamilyData(prev => {
+            const newData = { ...prev };
+            if (!newData[selectedMember]) newData[selectedMember] = [];
+            newData[selectedMember] = [...newData[selectedMember], dataToSave].sort((a, b) => new Date(a.date) - new Date(b.date));
+            return newData;
+          });
+          setUploadStatus('success');
+          setTimeout(() => { setActiveTab('dashboard'); setSelectedImages([]); setParsedData(null); setUploadStatus(''); }, 2000);
+        } catch (error) { setUploadStatus('error'); }
+      };
+
+      const handleMetricChange = (key, val) => {
+        const num = Number(val); const finalVal = val === '' ? '' : (isNaN(num) ? val : num);
+        setParsedData({ ...parsedData, metrics: { ...(parsedData.metrics || {}), [key]: finalVal } });
+      };
+
+      return (
+        <div className="min-h-screen text-slate-800 font-sans max-w-md mx-auto shadow-2xl relative overflow-hidden bg-gradient-to-b from-slate-50 to-slate-100">
+          
+          <header className="bg-white/80 backdrop-blur-xl px-6 py-5 sticky top-0 z-20 border-b border-slate-200/50">
+            <div className="flex items-center gap-3">
+              <div className="bg-gradient-to-tr from-blue-600 to-blue-400 p-2.5 rounded-2xl text-white shadow-lg shadow-blue-500/20">
+                <Icon name="health_and_safety" size={24} />
+              </div>
+              <h1 className="text-xl font-extrabold text-slate-800 tracking-tight">家庭健康數據庫</h1>
+            </div>
+          </header>
+
+          <main className="p-6 pb-32">
+            {activeTab === 'dashboard' ? (
+              <div className="animate-in fade-in slide-in-from-bottom-4 duration-500">
+                
+                <div className="flex gap-3 mb-8 overflow-x-auto pb-4 pt-1 px-1 scrollbar-hide">
+                  {Object.keys(familyData).map(member => (
+                    <button key={member} onClick={() => setSelectedMember(member)} className={`shrink-0 flex items-center gap-2 px-5 py-2.5 rounded-2xl text-sm transition-all ${selectedMember === member ? 'bg-slate-800 text-white font-bold shadow-lg shadow-slate-800/20' : 'bg-white text-slate-500 font-medium border border-slate-200 hover:bg-slate-50 hover:text-slate-700'}`}>
+                      <Icon name="person" size={18} className={selectedMember === member ? 'text-blue-400' : ''} />{member}
+                    </button>
+                  ))}
+                  <div className="w-6 shrink-0"></div>
+                </div>
+                
+                {isLoadingData ? (
+                  <div className="flex flex-col items-center justify-center py-24 text-slate-400">
+                    <Icon name="autorenew" className="animate-spin text-blue-500 mb-4" size={44} />
+                    <p className="font-bold text-sm tracking-wide">正在從雲端載入最新資料...</p>
+                  </div>
+                ) : (
+                  <>
+                    <SmartRecommendations data={familyData[selectedMember]} />
+                    <div className="space-y-4">
+                      <h2 className="text-lg font-extrabold text-slate-800 mb-2 pl-1">{selectedMember} 的健康趨勢</h2>
+                      <LineChart data={familyData[selectedMember]} dataKey="體重" title={<><Icon name="monitor_weight" size={20} className="text-emerald-500"/> 體重變化</>} color="#10b981" unit="kg" />
+                      <LineChart data={familyData[selectedMember]} dataKey="尿液比重" title={<><Icon name="water_drop" size={20} className="text-amber-500"/> 尿液比重</>} color="#f59e0b" unit="比重" />
+                    </div>
+                    <HistoryList data={familyData[selectedMember]} />
+                  </>
+                )}
+              </div>
+            ) : (
+              <div className="animate-in fade-in slide-in-from-right-4 duration-500">
+                <h2 className="text-xl font-extrabold text-slate-800 mb-5">新增體檢報告</h2>
+                <div className="bg-white p-6 rounded-3xl shadow-[0_8px_30px_rgb(0,0,0,0.04)] border border-slate-100 mb-6">
+                  <label className="block text-sm font-bold text-slate-600 mb-3">選擇要新增資料的家人</label>
+                  <div className="relative">
+                    <select value={selectedMember} onChange={(e) => setSelectedMember(e.target.value)} className="w-full bg-slate-50 border border-slate-200 text-slate-800 font-bold rounded-2xl px-5 py-4 appearance-none outline-none focus:ring-2 focus:ring-blue-500/50 transition-all">
+                      <option value="老爸">老爸</option><option value="老媽">老媽</option><option value="尼上">尼上</option><option value="Bigi">Bigi</option>
+                    </select>
+                    <Icon name="expand_more" size={24} className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                  </div>
+                </div>
+                
+                {selectedImages.length === 0 ? (
+                  // ✨ 改版：拆成兩個獨立的方塊 (相機拍照、相簿選取)
+                  <div className="grid grid-cols-2 gap-4">
+                    <div onClick={() => cameraInputRef.current?.click()} className="bg-blue-50/50 border-2 border-dashed border-blue-200 rounded-[2rem] p-6 flex flex-col items-center justify-center cursor-pointer hover:bg-blue-50 transition-colors group">
+                      <div className="bg-white p-4 rounded-2xl shadow-sm mb-3 text-blue-500 group-hover:scale-110 transition-transform"><Icon name="photo_camera" size={32} /></div>
+                      <h3 className="font-extrabold text-blue-900 mb-1 text-[15px]">相機拍照</h3>
+                      <p className="text-[11px] font-medium text-blue-600/60 text-center">直接拍攝報告</p>
+                      {/* capture="environment" 會直接開啟手機後置相機 */}
+                      <input type="file" accept="image/*" capture="environment" ref={cameraInputRef} onChange={handleImagesChange} className="hidden" />
+                    </div>
+                    <div onClick={() => galleryInputRef.current?.click()} className="bg-blue-50/50 border-2 border-dashed border-blue-200 rounded-[2rem] p-6 flex flex-col items-center justify-center cursor-pointer hover:bg-blue-50 transition-colors group">
+                      <div className="bg-white p-4 rounded-2xl shadow-sm mb-3 text-blue-500 group-hover:scale-110 transition-transform"><Icon name="photo_library" size={32} /></div>
+                      <h3 className="font-extrabold text-blue-900 mb-1 text-[15px]">相簿選取</h3>
+                      <p className="text-[11px] font-medium text-blue-600/60 text-center">可多選上傳</p>
+                      <input type="file" accept="image/*" multiple ref={galleryInputRef} onChange={handleImagesChange} className="hidden" />
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-6 pb-6">
+                    <div className="bg-white p-4 rounded-3xl border border-slate-100 shadow-[0_8px_30px_rgb(0,0,0,0.04)] relative">
+                      <div className="flex gap-3 overflow-x-auto pb-2 scrollbar-hide px-1">
+                        {selectedImages.map((img, idx) => (
+                          <img key={idx} src={img} alt={`Preview ${idx}`} className="h-36 w-auto object-cover rounded-2xl border border-slate-200 shrink-0 shadow-sm" />
+                        ))}
+                      </div>
+                      <div className="flex justify-between items-center mt-3 px-2">
+                        <span className="text-xs text-slate-500 font-bold bg-slate-50 px-3 py-1.5 rounded-lg">已選擇 {selectedImages.length} 張</span>
+                        
+                        {/* ✨ 功能再進化：可以選擇「清空」或者「繼續加照片」 */}
+                        <div className="flex gap-2">
+                          <button onClick={() => galleryInputRef.current?.click()} className="text-xs font-bold bg-blue-100 hover:bg-blue-200 text-blue-700 px-4 py-2 rounded-xl transition-colors flex items-center gap-1">
+                            <Icon name="add" size={16} />加照片
+                          </button>
+                          <button onClick={() => { setSelectedImages([]); setParsedData(null); setRetryMessage(''); }} className="text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-600 px-4 py-2 rounded-xl transition-colors">
+                            清空
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                    {!parsedData ? (
+                      <button onClick={analyzeImage} disabled={isAnalyzing} className="w-full bg-slate-800 hover:bg-slate-900 disabled:bg-slate-400 text-white font-extrabold py-5 rounded-3xl flex flex-col items-center justify-center gap-1.5 transition-all shadow-lg shadow-slate-800/20">
+                        {isAnalyzing ? (
+                          <>
+                            <div className="flex items-center gap-2"><Icon name="autorenew" className="animate-spin" size={22} /> AI 全力辨識中...</div>
+                            {retryMessage && <div className="text-[11px] text-slate-300 font-medium tracking-wide">{retryMessage}</div>}
+                          </>
+                        ) : <div className="flex items-center gap-2"><Icon name="auto_awesome" size={22} className="text-amber-300" /> 開始 AI 解析 ({selectedImages.length} 頁)</div>}
+                      </button>
+                    ) : (
+                      <div className="bg-white rounded-3xl shadow-[0_8px_30px_rgb(0,0,0,0.04)] border border-slate-100 overflow-hidden">
+                        <div className="bg-emerald-50 px-6 py-4 border-b border-emerald-100 flex items-center gap-2 text-emerald-700 font-extrabold"><Icon name="task_alt" size={22} /> 辨識完成，請確認數據</div>
+                        <div className="p-6 space-y-5">
+                          <div className="bg-blue-50/50 p-5 rounded-2xl space-y-4 mb-2 border border-blue-100/50">
+                            <div className="flex justify-between items-center border-b border-blue-100/60 pb-3">
+                              <span className="text-blue-900 text-sm font-extrabold">檢查日期</span>
+                              <input type="date" className="text-right font-bold text-slate-700 bg-transparent border-b-2 border-dashed border-slate-300 focus:border-blue-500 outline-none w-36 py-1" value={parsedData.date || ''} onChange={(e) => setParsedData({...parsedData, date: e.target.value})} />
+                            </div>
+                            <div className="flex justify-between items-center">
+                              <span className="text-blue-900 text-sm font-extrabold">醫院名稱</span>
+                              <input type="text" className="text-right font-bold text-slate-700 bg-transparent border-b-2 border-dashed border-slate-300 focus:border-blue-500 outline-none w-36 py-1" value={parsedData.hospital || ''} onChange={(e) => setParsedData({...parsedData, hospital: e.target.value})} />
+                            </div>
+                          </div>
+                          <h4 className="font-extrabold text-slate-800 text-sm pt-2">檢驗數值/結果</h4>
+                          {Object.entries(parsedData.metrics || {}).map(([key, value]) => (
+                            <div key={key} className="flex justify-between items-center border-b border-slate-100 pb-3">
+                              <span className="text-slate-600 text-sm font-bold">{key}</span>
+                              <input type="text" className="text-right font-bold text-slate-800 bg-transparent border-b-2 border-dashed border-slate-200 focus:border-blue-500 outline-none w-32 py-1" value={value || ''} onChange={(e) => handleMetricChange(key, e.target.value)} />
+                            </div>
+                          ))}
+                          <div className="flex gap-3 items-center pt-4">
+                            <input type="text" placeholder="新項目名稱" className="flex-1 text-sm font-bold text-slate-700 bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 outline-none focus:ring-2 focus:ring-blue-500/50" value={newMetricName} onChange={e => setNewMetricName(e.target.value)} />
+                            <input type="text" placeholder="數值" className="w-24 text-sm font-bold text-slate-700 bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 outline-none focus:ring-2 focus:ring-blue-500/50" value={newMetricValue} onChange={e => setNewMetricValue(e.target.value)} />
+                            <button onClick={() => { if(newMetricName) { handleMetricChange(newMetricName, newMetricValue); setNewMetricName(''); setNewMetricValue(''); } }} className="bg-blue-100 text-blue-600 p-3 rounded-xl hover:bg-blue-200 transition-colors shadow-sm"><Icon name="add" size={22} className="font-bold" /></button>
+                          </div>
+                        </div>
+                        <div className="p-6 pt-2">
+                          <button onClick={saveToGoogleSheets} disabled={uploadStatus === 'uploading'} className={`w-full font-extrabold py-4 rounded-2xl flex items-center justify-center gap-2 transition-all shadow-lg ${uploadStatus === 'success' ? 'bg-emerald-500 text-white shadow-emerald-500/30' : uploadStatus === 'error' ? 'bg-rose-500 text-white shadow-rose-500/30' : 'bg-blue-600 text-white hover:bg-blue-700 shadow-blue-500/30'}`}>
+                            {uploadStatus === 'uploading' ? <><Icon name="autorenew" className="animate-spin" size={22} /> 寫入雲端中...</> : uploadStatus === 'success' ? <><Icon name="task_alt" size={22} /> 儲存成功！</> : uploadStatus === 'error' ? <><Icon name="error" size={22} /> 儲存失敗，請重試</> : <><Icon name="cloud_upload" size={22} /> 確認寫入 Google 表單</>}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </main>
+          
+          <nav className="bg-white/85 backdrop-blur-xl border-t border-slate-200/60 fixed bottom-0 w-full max-w-md flex justify-around pb-6 pt-2 shadow-[0_-10px_40px_rgba(0,0,0,0.05)] z-20">
+            <button onClick={() => setActiveTab('dashboard')} className={`flex-1 flex flex-col items-center gap-1.5 transition-all ${activeTab === 'dashboard' ? 'text-blue-600' : 'text-slate-400 hover:text-slate-600'}`}>
+              <div className={`p-1.5 rounded-xl transition-colors ${activeTab === 'dashboard' ? 'bg-blue-50' : ''}`}>
+                <Icon name="insert_chart" size={26} className={activeTab === 'dashboard' ? 'font-bold' : ''} />
+              </div>
+              <span className={`text-[11px] ${activeTab === 'dashboard' ? 'font-extrabold' : 'font-bold'}`}>健康趨勢</span>
+            </button>
+            <button onClick={() => setActiveTab('upload')} className={`flex-1 flex flex-col items-center gap-1.5 transition-all ${activeTab === 'upload' ? 'text-blue-600' : 'text-slate-400 hover:text-slate-600'}`}>
+              <div className={`p-1.5 rounded-xl transition-colors ${activeTab === 'upload' ? 'bg-blue-50' : ''}`}>
+                <Icon name="add_photo_alternate" size={26} className={activeTab === 'upload' ? 'font-bold' : ''} />
+              </div>
+              <span className={`text-[11px] ${activeTab === 'upload' ? 'font-extrabold' : 'font-bold'}`}>新增報告</span>
+            </button>
+          </nav>
+        </div>
+      );
+    }
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<App />);
+  </script>
+</body>
+</html>
