@@ -27,15 +27,9 @@
     const initialMockData = { "老爸": [], "老媽": [], "尼上": [], "Bigi": [] };
 
     // ==========================================
-    // ⚠️ 1. 這裡請貼上您最新的 Apps Script 網址
+    // ⚠️ 這裡請貼上您最新的 Apps Script 網址！
     // ==========================================
     const GOOGLE_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbzK0ZiqKtpG9ebOcmRGM0Zi8cOq4QpxSHOCwGEpLBM6bY-1LQ1q6REiVl5raW5Hbh5h/exec';
-    
-    // ==========================================
-    // ⚠️ 2. 這裡填入您的 Gemini API Key 
-    // ==========================================
-    const apiKey = "AIzaSyB765ocfz4QpEm69fusWgPqCb1eW9TVyq8"; 
-
     const SmartRecommendations = ({ data }) => {
       if (!data) return null;
       const sorted = [...data].sort((a, b) => new Date(b.date) - new Date(a.date));
@@ -78,7 +72,7 @@
     };
 
     const LineChart = ({ data, dataKey, title, color, unit }) => {
-      if (!data || data.length === 0) return <div className="p-5 text-slate-400 text-sm bg-white rounded-3xl shadow-[0_8px_30px_rgb(0,0,0,0.04)] border border-slate-100 mb-4 text-center">暫無資料</div>;
+      if (!data || data.length === 0) return null;
       const validData = data.filter(d => typeof d.metrics?.[dataKey] === 'number');
       if (validData.length === 0) return null;
       const values = validData.map(d => d.metrics[dataKey]);
@@ -164,7 +158,6 @@
       const [newMetricValue, setNewMetricValue] = useState('');
       const [retryMessage, setRetryMessage] = useState('');
 
-      // ✨ 新增雙重輸入：相機與相簿的 Ref
       const cameraInputRef = useRef(null);
       const galleryInputRef = useRef(null);
 
@@ -193,7 +186,6 @@
         fetchCloudData();
       }, []);
 
-      // ✨ 更新照片處理邏輯：改成「累加」而不是「替換」
       const handleImagesChange = async (e) => {
         const files = Array.from(e.target.files);
         if (files.length > 0) {
@@ -205,60 +197,29 @@
             });
           });
           const base64Images = await Promise.all(promises);
-          
-          // ✨ 把新拍的照片加入到現有的照片陣列中
           setSelectedImages(prev => [...prev, ...base64Images]);
-          
           setParsedData(null);
           setUploadStatus('');
           setRetryMessage('');
-          
-          // 清空 input 值，讓使用者可以重複選取同一張照片
           e.target.value = null;
         }
       };
 
       const analyzeImage = async () => {
         if (selectedImages.length === 0) return;
-        const safeApiKey = apiKey.trim();
-        if (!safeApiKey) { alert("⚠️ 請先在程式碼填寫您的 API Key！"); return; }
-        
         setIsAnalyzing(true); setUploadStatus(''); setRetryMessage('');
 
         try {
-          const imageParts = selectedImages.map(imgData => ({ inlineData: { mimeType: "image/jpeg", data: imgData.split(',')[1] } }));
-          const prompt = `
-            這裡有 ${selectedImages.length} 張健康檢查報告。請提取「檢查日期」、「醫院名稱」及「所有健康檢查項目與結果」。
-            ⚠️【嚴格過濾規則】：
-            1. 務必找出照片中「最新（最近）的日期」填入 date 欄位。所有數值只能提取該最新日期下方的數值！
-            2. 若有多個相同名稱的檢查項目，請合併為一個。
-            3. 若該項目沒有數值（空白或 null），請直接濾除不要回傳。
-            請嚴格以 JSON 格式回傳：
-            { "date": "YYYY-MM-DD", "hospital": "醫院名稱(若無請填未記錄)", "metrics": { "尿液比重": "數值" } }
-          `;
-          
-          const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${safeApiKey}`;
-          const payload = JSON.stringify({ contents: [{ role: "user", parts: [ { text: prompt }, ...imageParts ] }] });
-
-          let response;
-          let retries = 3;
-          while (retries > 0) {
-            response = await fetch(apiUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: payload });
-            if (response.status === 503) {
-              retries--;
-              if (retries === 0) throw new Error("伺服器持續塞車，請稍後再試。");
-              setRetryMessage(`伺服器排隊中，自動重試... (剩餘 ${retries} 次)`);
-              await new Promise(r => setTimeout(r, 2500)); 
-              continue;
-            }
-            if (!response.ok) throw new Error(`API 錯誤: ${response.status}`);
-            break; 
-          }
+          // ✨ 改向 Google Apps Script 請求解析，保護金鑰！
+          const response = await fetch(GOOGLE_SCRIPT_URL, {
+            method: 'POST',
+            body: JSON.stringify({ action: 'analyze', images: selectedImages })
+          });
 
           const result = await response.json();
-          let textContent = result.candidates[0].content.parts[0].text;
-          textContent = textContent.replace(/```json/gi, '').replace(/```/g, '').trim();
-          const extractedData = JSON.parse(textContent);
+          if (result.status === 'error') throw new Error(result.message);
+
+          let extractedData = result.data;
           if (!extractedData.date || extractedData.date === "YYYY-MM-DD") extractedData.date = new Date().toISOString().split('T')[0];
           setParsedData(extractedData);
           setRetryMessage('');
@@ -275,10 +236,10 @@
           if (v !== '' && v !== null && v !== undefined) cleanMetrics[k] = v;
         });
         
-        const dataToSave = { ...parsedData, metrics: cleanMetrics, member: selectedMember };
+        const dataToSave = { action: 'save', ...parsedData, metrics: cleanMetrics, member: selectedMember };
 
         try {
-          await fetch(GOOGLE_SCRIPT_URL, { method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(dataToSave) });
+          await fetch(GOOGLE_SCRIPT_URL, { method: 'POST', body: JSON.stringify(dataToSave) });
           
           setFamilyData(prev => {
             const newData = { ...prev };
@@ -298,7 +259,6 @@
 
       return (
         <div className="min-h-screen text-slate-800 font-sans max-w-md mx-auto shadow-2xl relative overflow-hidden bg-gradient-to-b from-slate-50 to-slate-100">
-          
           <header className="bg-white/80 backdrop-blur-xl px-6 py-5 sticky top-0 z-20 border-b border-slate-200/50">
             <div className="flex items-center gap-3">
               <div className="bg-gradient-to-tr from-blue-600 to-blue-400 p-2.5 rounded-2xl text-white shadow-lg shadow-blue-500/20">
@@ -311,7 +271,6 @@
           <main className="p-6 pb-32">
             {activeTab === 'dashboard' ? (
               <div className="animate-in fade-in slide-in-from-bottom-4 duration-500">
-                
                 <div className="flex gap-3 mb-8 overflow-x-auto pb-4 pt-1 px-1 scrollbar-hide">
                   {Object.keys(familyData).map(member => (
                     <button key={member} onClick={() => setSelectedMember(member)} className={`shrink-0 flex items-center gap-2 px-5 py-2.5 rounded-2xl text-sm transition-all ${selectedMember === member ? 'bg-slate-800 text-white font-bold shadow-lg shadow-slate-800/20' : 'bg-white text-slate-500 font-medium border border-slate-200 hover:bg-slate-50 hover:text-slate-700'}`}>
@@ -352,13 +311,11 @@
                 </div>
                 
                 {selectedImages.length === 0 ? (
-                  // ✨ 改版：拆成兩個獨立的方塊 (相機拍照、相簿選取)
                   <div className="grid grid-cols-2 gap-4">
                     <div onClick={() => cameraInputRef.current?.click()} className="bg-blue-50/50 border-2 border-dashed border-blue-200 rounded-[2rem] p-6 flex flex-col items-center justify-center cursor-pointer hover:bg-blue-50 transition-colors group">
                       <div className="bg-white p-4 rounded-2xl shadow-sm mb-3 text-blue-500 group-hover:scale-110 transition-transform"><Icon name="photo_camera" size={32} /></div>
                       <h3 className="font-extrabold text-blue-900 mb-1 text-[15px]">相機拍照</h3>
                       <p className="text-[11px] font-medium text-blue-600/60 text-center">直接拍攝報告</p>
-                      {/* capture="environment" 會直接開啟手機後置相機 */}
                       <input type="file" accept="image/*" capture="environment" ref={cameraInputRef} onChange={handleImagesChange} className="hidden" />
                     </div>
                     <div onClick={() => galleryInputRef.current?.click()} className="bg-blue-50/50 border-2 border-dashed border-blue-200 rounded-[2rem] p-6 flex flex-col items-center justify-center cursor-pointer hover:bg-blue-50 transition-colors group">
@@ -378,8 +335,6 @@
                       </div>
                       <div className="flex justify-between items-center mt-3 px-2">
                         <span className="text-xs text-slate-500 font-bold bg-slate-50 px-3 py-1.5 rounded-lg">已選擇 {selectedImages.length} 張</span>
-                        
-                        {/* ✨ 功能再進化：可以選擇「清空」或者「繼續加照片」 */}
                         <div className="flex gap-2">
                           <button onClick={() => galleryInputRef.current?.click()} className="text-xs font-bold bg-blue-100 hover:bg-blue-200 text-blue-700 px-4 py-2 rounded-xl transition-colors flex items-center gap-1">
                             <Icon name="add" size={16} />加照片
