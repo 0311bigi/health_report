@@ -19,48 +19,344 @@
 <body class="bg-slate-50">
   <div id="root"></div>
   <script type="text/babel">
-    const { useState, useRef, useEffect } = React;
+    const { useState, useRef, useEffect, useMemo } = React;
+
     const Icon = ({ name, size = 24, className = "" }) => (
       <span className={`material-symbols-outlined ${className}`} style={{ fontSize: `${size}px`, lineHeight: 1 }}>{name}</span>
     );
-
-    const initialMockData = { "老爸": [], "老媽": [], "尼上": [], "Bigi": [] };
 
     // ==========================================
     // ⚠️ 這裡請貼上您最新的 Apps Script 網址！
     // ==========================================
     const GOOGLE_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbzK0ZiqKtpG9ebOcmRGM0Zi8cOq4QpxSHOCwGEpLBM6bY-1LQ1q6REiVl5raW5Hbh5h/exec';
-    const SmartRecommendations = ({ data }) => {
+
+    const DEFAULT_MEMBERS = ["老爸", "老媽", "尼上", "Bigi"];
+    const CATEGORIES = ['待整理(舊資料)', '基本體位', '血液常規', '血糖代謝', '血脂心血管', '肝膽功能', '腎臟與痛風', '甲狀腺', '尿液常規', '電解質與營養', '腫瘤標記', '肝炎篩檢', '影像與內視鏡', '其他'];
+
+    // ==========================================
+    // 內建台灣常見健檢標準項目字典（與 Code.gs 同步）
+    // ==========================================
+    const DEFAULT_STANDARD_METRICS = [
+      { id: 'height', name: '身高', category: '基本體位', unit: 'cm', refMin: '', refMax: '', type: 'number', aliases: ['身高', 'Height', 'BH', 'Body Height'] },
+      { id: 'weight', name: '體重', category: '基本體位', unit: 'kg', refMin: '', refMax: '', type: 'number', aliases: ['體重', 'Weight', 'BW', 'Body Weight'] },
+      { id: 'bmi', name: 'BMI', category: '基本體位', unit: 'kg/m²', refMin: 18.5, refMax: 24, type: 'number', aliases: ['BMI', '身體質量指數', 'Body Mass Index'] },
+      { id: 'waist', name: '腰圍', category: '基本體位', unit: 'cm', refMin: '', refMax: 90, type: 'number', aliases: ['腰圍', 'Waist', 'Waist Circumference', '腹圍'] },
+      { id: 'body_fat', name: '體脂率', category: '基本體位', unit: '%', refMin: '', refMax: '', type: 'number', aliases: ['體脂率', '體脂肪率', 'Body Fat', 'Body Fat %', 'Fat %'] },
+      { id: 'sbp', name: '收縮壓', category: '基本體位', unit: 'mmHg', refMin: 90, refMax: 120, type: 'number', aliases: ['收縮壓', 'SBP', '血壓(收縮壓)', 'Systolic', 'Systolic BP', '高壓'] },
+      { id: 'dbp', name: '舒張壓', category: '基本體位', unit: 'mmHg', refMin: 60, refMax: 80, type: 'number', aliases: ['舒張壓', 'DBP', '血壓(舒張壓)', 'Diastolic', 'Diastolic BP', '低壓'] },
+      { id: 'pulse', name: '脈搏', category: '基本體位', unit: '次/分', refMin: 60, refMax: 100, type: 'number', aliases: ['脈搏', '心率', '心跳', 'Pulse', 'HR', 'Heart Rate', 'PR'] },
+
+      { id: 'wbc', name: '白血球', category: '血液常規', unit: '10³/µL', refMin: 4.0, refMax: 10.0, type: 'number', aliases: ['白血球', '白血球計數', '白血球數', 'WBC', 'White Blood Cell'] },
+      { id: 'rbc', name: '紅血球', category: '血液常規', unit: '10⁶/µL', refMin: 4.0, refMax: 5.5, type: 'number', aliases: ['紅血球', '紅血球計數', '紅血球數', 'RBC', 'Red Blood Cell'] },
+      { id: 'hb', name: '血紅素', category: '血液常規', unit: 'g/dL', refMin: 12.0, refMax: 17.0, type: 'number', aliases: ['血紅素', '血色素', 'Hb', 'Hgb', 'Hemoglobin'] },
+      { id: 'hct', name: '血球容積比', category: '血液常規', unit: '%', refMin: 36, refMax: 50, type: 'number', aliases: ['血球容積比', '血比容', '血球比容值', 'Hct', 'HCT', 'Hematocrit'] },
+      { id: 'plt', name: '血小板', category: '血液常規', unit: '10³/µL', refMin: 150, refMax: 400, type: 'number', aliases: ['血小板', '血小板計數', '血小板數', 'PLT', 'Platelet', 'Platelets'] },
+      { id: 'mcv', name: '平均紅血球容積', category: '血液常規', unit: 'fL', refMin: 80, refMax: 100, type: 'number', aliases: ['平均紅血球容積', '平均血球容積', 'MCV'] },
+      { id: 'mch', name: '平均紅血球血紅素', category: '血液常規', unit: 'pg', refMin: 27, refMax: 33, type: 'number', aliases: ['平均紅血球血紅素', '平均紅血球血色素', 'MCH'] },
+      { id: 'mchc', name: '平均紅血球血紅素濃度', category: '血液常規', unit: 'g/dL', refMin: 32, refMax: 36, type: 'number', aliases: ['平均紅血球血紅素濃度', '平均紅血球血色素濃度', 'MCHC'] },
+
+      { id: 'glu_ac', name: '空腹血糖', category: '血糖代謝', unit: 'mg/dL', refMin: 70, refMax: 99, type: 'number', aliases: ['空腹血糖', '飯前血糖', '血糖', 'AC Sugar', 'Glucose AC', 'Glucose(AC)', 'GLU-AC', 'Fasting Glucose', 'Glucose', 'Blood Sugar AC', '血糖(飯前)', '飯前血糖(AC)'] },
+      { id: 'hba1c', name: '糖化血色素', category: '血糖代謝', unit: '%', refMin: 4.0, refMax: 5.6, type: 'number', aliases: ['糖化血色素', '糖化血紅素', 'HbA1c', 'A1C', 'A1c', 'Glycohemoglobin', 'HbA1C'] },
+      { id: 'glu_pc', name: '飯後血糖', category: '血糖代謝', unit: 'mg/dL', refMin: '', refMax: 140, type: 'number', aliases: ['飯後血糖', '飯後2小時血糖', 'PC Sugar', 'Glucose PC', 'GLU-PC', '2hr PC'] },
+
+      { id: 't_chol', name: '總膽固醇', category: '血脂心血管', unit: 'mg/dL', refMin: '', refMax: 200, type: 'number', aliases: ['總膽固醇', '膽固醇', 'T-Chol', 'T-CHOL', 'TC', 'CHOL', 'Cholesterol', 'Total Cholesterol'] },
+      { id: 'tg', name: '三酸甘油酯', category: '血脂心血管', unit: 'mg/dL', refMin: '', refMax: 150, type: 'number', aliases: ['三酸甘油酯', '中性脂肪', 'TG', 'Triglyceride', 'Triglycerides', 'T-G'] },
+      { id: 'hdl', name: '高密度脂蛋白', category: '血脂心血管', unit: 'mg/dL', refMin: 40, refMax: '', type: 'number', aliases: ['高密度脂蛋白', '高密度脂蛋白膽固醇', '高密度膽固醇', '好膽固醇', 'HDL', 'HDL-C', 'HDL Cholesterol'] },
+      { id: 'ldl', name: '低密度脂蛋白', category: '血脂心血管', unit: 'mg/dL', refMin: '', refMax: 130, type: 'number', aliases: ['低密度脂蛋白', '低密度脂蛋白膽固醇', '低密度膽固醇', '壞膽固醇', 'LDL', 'LDL-C', 'LDL Cholesterol'] },
+      { id: 'hs_crp', name: '高敏感度C反應蛋白', category: '血脂心血管', unit: 'mg/dL', refMin: '', refMax: 0.3, type: 'number', aliases: ['高敏感度C反應蛋白', '高敏C反應蛋白', 'hs-CRP', 'hsCRP', 'CRP', 'C反應蛋白'] },
+      { id: 'homocysteine', name: '同半胱胺酸', category: '血脂心血管', unit: 'µmol/L', refMin: '', refMax: 15, type: 'number', aliases: ['同半胱胺酸', 'Homocysteine', 'HCY'] },
+
+      { id: 'ast', name: 'GOT (AST)', category: '肝膽功能', unit: 'U/L', refMin: '', refMax: 40, type: 'number', aliases: ['GOT', 'AST', 'SGOT', 'GOT(AST)', 'AST(GOT)', '麩草醋酸轉胺酶', '天門冬胺酸轉胺酶', '肝功能GOT'] },
+      { id: 'alt', name: 'GPT (ALT)', category: '肝膽功能', unit: 'U/L', refMin: '', refMax: 40, type: 'number', aliases: ['GPT', 'ALT', 'SGPT', 'GPT(ALT)', 'ALT(GPT)', '麩丙酮酸轉胺酶', '丙胺酸轉胺酶', '肝功能GPT'] },
+      { id: 'ggt', name: 'γ-GT (GGT)', category: '肝膽功能', unit: 'U/L', refMin: '', refMax: 50, type: 'number', aliases: ['γ-GT', 'r-GT', 'GGT', 'γ-GTP', 'r-GTP', '麩胺醯轉移酶', '酒精性肝炎指標'] },
+      { id: 'alp', name: '鹼性磷酸酶', category: '肝膽功能', unit: 'U/L', refMin: 35, refMax: 104, type: 'number', aliases: ['鹼性磷酸酶', '鹼性磷酸酵素', 'ALP', 'Alk-P', 'ALKP', 'Alkaline Phosphatase'] },
+      { id: 't_bil', name: '總膽紅素', category: '肝膽功能', unit: 'mg/dL', refMin: 0.2, refMax: 1.2, type: 'number', aliases: ['總膽紅素', 'T-Bil', 'T-BIL', 'TBIL', 'Total Bilirubin', 'Bilirubin Total'] },
+      { id: 'd_bil', name: '直接膽紅素', category: '肝膽功能', unit: 'mg/dL', refMin: '', refMax: 0.4, type: 'number', aliases: ['直接膽紅素', 'D-Bil', 'D-BIL', 'DBIL', 'Direct Bilirubin'] },
+      { id: 'tp', name: '總蛋白', category: '肝膽功能', unit: 'g/dL', refMin: 6.4, refMax: 8.3, type: 'number', aliases: ['總蛋白', '血清總蛋白', 'TP', 'Total Protein'] },
+      { id: 'albumin', name: '白蛋白', category: '肝膽功能', unit: 'g/dL', refMin: 3.5, refMax: 5.2, type: 'number', aliases: ['白蛋白', 'Albumin', 'ALB'] },
+      { id: 'globulin', name: '球蛋白', category: '肝膽功能', unit: 'g/dL', refMin: 2.0, refMax: 3.5, type: 'number', aliases: ['球蛋白', 'Globulin', 'GLO'] },
+
+      { id: 'bun', name: '尿素氮', category: '腎臟與痛風', unit: 'mg/dL', refMin: 7, refMax: 20, type: 'number', aliases: ['尿素氮', '血中尿素氮', 'BUN', 'Blood Urea Nitrogen'] },
+      { id: 'creatinine', name: '肌酸酐', category: '腎臟與痛風', unit: 'mg/dL', refMin: 0.5, refMax: 1.3, type: 'number', aliases: ['肌酸酐', '肌酐酸', 'Creatinine', 'CRE', 'Cr', 'CREA'] },
+      { id: 'egfr', name: '腎絲球過濾率', category: '腎臟與痛風', unit: 'mL/min', refMin: 60, refMax: '', type: 'number', aliases: ['腎絲球過濾率', '預估腎絲球過濾率', 'eGFR', 'GFR'] },
+      { id: 'uric_acid', name: '尿酸', category: '腎臟與痛風', unit: 'mg/dL', refMin: 2.5, refMax: 7.0, type: 'number', aliases: ['尿酸', 'UA', 'Uric Acid', 'Uric acid'] },
+
+      { id: 'tsh', name: '甲狀腺刺激素 (TSH)', category: '甲狀腺', unit: 'µIU/mL', refMin: 0.35, refMax: 4.94, type: 'number', aliases: ['甲狀腺刺激素', '促甲狀腺素', 'TSH'] },
+      { id: 'free_t4', name: '游離甲狀腺素 (Free T4)', category: '甲狀腺', unit: 'ng/dL', refMin: 0.7, refMax: 1.48, type: 'number', aliases: ['游離甲狀腺素', 'Free T4', 'FT4', 'Free-T4'] },
+      { id: 't3', name: '三碘甲狀腺素 (T3)', category: '甲狀腺', unit: 'ng/mL', refMin: 0.6, refMax: 1.81, type: 'number', aliases: ['三碘甲狀腺素', 'T3', 'Total T3'] },
+
+      { id: 'urine_sg', name: '尿液比重', category: '尿液常規', unit: '', refMin: 1.005, refMax: 1.030, type: 'number', aliases: ['尿液比重', '尿比重', '比重', 'Sp.Gr', 'SG', 'Specific Gravity', 'Urine SG'] },
+      { id: 'urine_ph', name: '尿液酸鹼值', category: '尿液常規', unit: 'pH', refMin: 5.0, refMax: 8.0, type: 'number', aliases: ['尿液酸鹼值', '尿液酸鹼度', '尿液pH', '酸鹼值', 'pH', 'Urine pH'] },
+      { id: 'urine_pro', name: '尿蛋白', category: '尿液常規', unit: '', refMin: '', refMax: '', type: 'text', aliases: ['尿蛋白', '蛋白質', 'Protein', 'Urine Protein', 'PRO'] },
+      { id: 'urine_glu', name: '尿糖', category: '尿液常規', unit: '', refMin: '', refMax: '', type: 'text', aliases: ['尿糖', '尿液葡萄糖', 'Urine Glucose', 'U-GLU'] },
+      { id: 'urine_ob', name: '尿潛血', category: '尿液常規', unit: '', refMin: '', refMax: '', type: 'text', aliases: ['尿潛血', '潛血反應', '潛血', 'OB', 'Occult Blood', 'Urine Blood', 'BLD'] },
+      { id: 'urine_wbc', name: '尿白血球', category: '尿液常規', unit: '', refMin: '', refMax: '', type: 'text', aliases: ['尿白血球', '尿液白血球', '白血球酯酶', 'LEU', 'Leukocyte'] },
+      { id: 'urine_ket', name: '尿酮體', category: '尿液常規', unit: '', refMin: '', refMax: '', type: 'text', aliases: ['尿酮體', '酮體', 'KET', 'Ketone'] },
+
+      { id: 'na', name: '鈉 (Na)', category: '電解質與營養', unit: 'mEq/L', refMin: 135, refMax: 145, type: 'number', aliases: ['鈉', '血清鈉', 'Na', 'Sodium'] },
+      { id: 'k', name: '鉀 (K)', category: '電解質與營養', unit: 'mEq/L', refMin: 3.5, refMax: 5.1, type: 'number', aliases: ['鉀', '血清鉀', 'K', 'Potassium'] },
+      { id: 'ca', name: '鈣 (Ca)', category: '電解質與營養', unit: 'mg/dL', refMin: 8.5, refMax: 10.5, type: 'number', aliases: ['鈣', '血清鈣', 'Ca', 'Calcium'] },
+      { id: 'vit_d', name: '維生素D', category: '電解質與營養', unit: 'ng/mL', refMin: 30, refMax: 100, type: 'number', aliases: ['維生素D', '維他命D', '25-OH Vitamin D', 'Vitamin D', '25(OH)D'] },
+
+      { id: 'afp', name: '甲型胎兒蛋白 (AFP)', category: '腫瘤標記', unit: 'ng/mL', refMin: '', refMax: 20, type: 'number', aliases: ['甲型胎兒蛋白', '胎兒蛋白', 'AFP', 'α-FP'] },
+      { id: 'cea', name: '癌胚抗原 (CEA)', category: '腫瘤標記', unit: 'ng/mL', refMin: '', refMax: 5, type: 'number', aliases: ['癌胚抗原', '大腸癌指數', 'CEA'] },
+      { id: 'psa', name: '攝護腺特異抗原 (PSA)', category: '腫瘤標記', unit: 'ng/mL', refMin: '', refMax: 4, type: 'number', aliases: ['攝護腺特異抗原', '前列腺特異抗原', 'PSA', 'Total PSA'] },
+      { id: 'ca125', name: 'CA-125', category: '腫瘤標記', unit: 'U/mL', refMin: '', refMax: 35, type: 'number', aliases: ['CA-125', 'CA125', '卵巢癌指數'] },
+      { id: 'ca199', name: 'CA-199', category: '腫瘤標記', unit: 'U/mL', refMin: '', refMax: 37, type: 'number', aliases: ['CA-199', 'CA199', 'CA 19-9', 'CA19-9', '胰臟癌指數'] },
+
+      { id: 'hbsag', name: 'B肝表面抗原', category: '肝炎篩檢', unit: '', refMin: '', refMax: '', type: 'text', aliases: ['B肝表面抗原', 'B型肝炎表面抗原', 'HBsAg'] },
+      { id: 'anti_hbs', name: 'B肝表面抗體', category: '肝炎篩檢', unit: '', refMin: '', refMax: '', type: 'text', aliases: ['B肝表面抗體', 'B型肝炎表面抗體', 'Anti-HBs', 'HBsAb'] },
+      { id: 'anti_hcv', name: 'C肝抗體', category: '肝炎篩檢', unit: '', refMin: '', refMax: '', type: 'text', aliases: ['C肝抗體', 'C型肝炎抗體', 'Anti-HCV', 'HCV Ab'] },
+
+      { id: 'lung_ct', name: '肺部CT', category: '影像與內視鏡', unit: '', refMin: '', refMax: '', type: 'text', aliases: ['肺部CT', '肺部電腦斷層', '低劑量肺部電腦斷層', '低劑量胸部電腦斷層', 'LDCT', 'Chest CT', 'Lung CT'] },
+      { id: 'gi_scope', name: '腸胃鏡', category: '影像與內視鏡', unit: '', refMin: '', refMax: '', type: 'text', aliases: ['腸胃鏡', '無痛腸胃鏡', '胃腸鏡'] },
+      { id: 'gastroscopy', name: '胃鏡', category: '影像與內視鏡', unit: '', refMin: '', refMax: '', type: 'text', aliases: ['胃鏡', '上消化道內視鏡', '食道胃十二指腸鏡', 'EGD', 'PES'] },
+      { id: 'colonoscopy', name: '大腸鏡', category: '影像與內視鏡', unit: '', refMin: '', refMax: '', type: 'text', aliases: ['大腸鏡', '下消化道內視鏡', '全大腸鏡', 'Colonoscopy'] },
+      { id: 'abd_us', name: '腹部超音波', category: '影像與內視鏡', unit: '', refMin: '', refMax: '', type: 'text', aliases: ['腹部超音波', '上腹部超音波', '肝膽胰脾腎超音波', 'Abdominal Echo', 'Abd Sono'] },
+      { id: 'cxr', name: '胸部X光', category: '影像與內視鏡', unit: '', refMin: '', refMax: '', type: 'text', aliases: ['胸部X光', '胸腔X光', 'CXR', 'Chest X-ray'] },
+      { id: 'ekg', name: '靜止心電圖', category: '影像與內視鏡', unit: '', refMin: '', refMax: '', type: 'text', aliases: ['靜止心電圖', '心電圖', 'EKG', 'ECG'] },
+      { id: 'bmd', name: '骨質密度', category: '影像與內視鏡', unit: 'T-score', refMin: -1, refMax: '', type: 'text', aliases: ['骨質密度', '骨密度', 'BMD', 'DXA', 'DEXA'] },
+      { id: 'fobt', name: '糞便潛血', category: '影像與內視鏡', unit: '', refMin: '', refMax: '', type: 'text', aliases: ['糞便潛血', '免疫法糞便潛血', 'FOBT', 'iFOBT', 'Stool OB'] }
+    ];
+
+    const LOCAL_ALIASES_KEY = 'health_db_custom_aliases_v2';
+    const LOCAL_STD_KEY = 'health_db_custom_std_v2';
+
+    // ==========================================
+    // 正規化、別名查詢與模糊推薦引擎
+    // ==========================================
+    function normalizeAliasKey(text) {
+      if (!text) return '';
+      return String(text)
+        .normalize('NFKC')
+        .replace(/[\(（\[【].*?[\)）\]】]/g, '')
+        .replace(/\s+/g, '')
+        .replace(/[_\-‐‑–—\/·•:：]/g, '')
+        .toLowerCase()
+        .trim();
+    }
+
+    function normalizeAliasKeepParen(text) {
+      if (!text) return '';
+      return String(text)
+        .normalize('NFKC')
+        .replace(/\s+/g, '')
+        .replace(/[_\-‐‑–—\/·•:：()（）]/g, '')
+        .toLowerCase()
+        .trim();
+    }
+
+    function slugifyCustomId(name) {
+      const cleaned = normalizeAliasKey(name).replace(/[^a-z0-9\u4e00-\u9fff]/g, '');
+      return `custom_${cleaned || Date.now()}`;
+    }
+
+    function diceSimilarity(a, b) {
+      if (!a || !b) return 0;
+      if (a === b) return 1;
+      if (a.includes(b) || b.includes(a)) {
+        return Math.min(a.length, b.length) / Math.max(a.length, b.length) * 0.92;
+      }
+      if (a.length < 2 || b.length < 2) return 0;
+      const bigrams = new Map();
+      for (let i = 0; i < a.length - 1; i++) {
+        const bg = a.slice(i, i + 2);
+        bigrams.set(bg, (bigrams.get(bg) || 0) + 1);
+      }
+      let overlap = 0;
+      for (let i = 0; i < b.length - 1; i++) {
+        const bg = b.slice(i, i + 2);
+        const count = bigrams.get(bg) || 0;
+        if (count > 0) {
+          bigrams.set(bg, count - 1);
+          overlap++;
+        }
+      }
+      return (2 * overlap) / (a.length + b.length - 2);
+    }
+
+    function buildDictionaryState(cloudStd = [], cloudAliases = {}) {
+      const localStd = JSON.parse(localStorage.getItem(LOCAL_STD_KEY) || '[]');
+      const localAliases = JSON.parse(localStorage.getItem(LOCAL_ALIASES_KEY) || '{}');
+
+      const metricMap = {};
+      const aliasBuckets = {}; // metricId -> Set(rawAlias)
+
+      const registerMetric = (m) => {
+        if (!m || !m.id) return;
+        if (!metricMap[m.id]) {
+          metricMap[m.id] = {
+            id: m.id,
+            name: m.name || m.id,
+            category: m.category || '其他',
+            unit: m.unit || '',
+            refMin: m.refMin ?? '',
+            refMax: m.refMax ?? '',
+            type: m.type || 'number',
+            aliases: []
+          };
+        } else {
+          // 合併雲端可能更新過的參考範圍或單位
+          metricMap[m.id] = { ...metricMap[m.id], ...m, aliases: metricMap[m.id].aliases };
+        }
+        if (!aliasBuckets[m.id]) aliasBuckets[m.id] = new Set();
+        aliasBuckets[m.id].add(metricMap[m.id].name);
+        (m.aliases || []).forEach(a => aliasBuckets[m.id].add(a));
+      };
+
+      DEFAULT_STANDARD_METRICS.forEach(registerMetric);
+      cloudStd.forEach(registerMetric);
+      localStd.forEach(registerMetric);
+
+      const aliasMap = {}; // normalized -> metricId
+      const addAliasMapping = (raw, metricId) => {
+        if (!raw || !metricId || !metricMap[metricId]) return;
+        const k1 = normalizeAliasKeepParen(raw);
+        const k2 = normalizeAliasKey(raw);
+        if (k1) aliasMap[k1] = metricId;
+        if (k2) aliasMap[k2] = metricId;
+        if (!aliasBuckets[metricId]) aliasBuckets[metricId] = new Set();
+        aliasBuckets[metricId].add(raw);
+      };
+
+      Object.values(metricMap).forEach(m => {
+        Array.from(aliasBuckets[m.id] || []).forEach(a => addAliasMapping(a, m.id));
+      });
+
+      Object.entries(cloudAliases || {}).forEach(([normOrRaw, metricId]) => {
+        if (metricMap[metricId]) {
+          aliasMap[normOrRaw] = metricId;
+          const k = normalizeAliasKey(normOrRaw);
+          if (k) aliasMap[k] = metricId;
+        }
+      });
+
+      Object.entries(localAliases || {}).forEach(([raw, metricId]) => {
+        addAliasMapping(raw, metricId);
+      });
+
+      const standardMetrics = Object.values(metricMap).map(m => ({
+        ...m,
+        aliases: Array.from(aliasBuckets[m.id] || [])
+      }));
+
+      return { standardMetrics, metricMap, aliasMap };
+    }
+
+    function resolveMetric(rawName, hintMetricId, metricMap, aliasMap) {
+      if (hintMetricId && metricMap[hintMetricId]) return hintMetricId;
+      const k1 = normalizeAliasKeepParen(rawName);
+      if (k1 && aliasMap[k1] && metricMap[aliasMap[k1]]) return aliasMap[k1];
+      const k2 = normalizeAliasKey(rawName);
+      if (k2 && aliasMap[k2] && metricMap[aliasMap[k2]]) return aliasMap[k2];
+      return null;
+    }
+
+    function suggestCandidates(rawName, standardMetrics) {
+      const target = normalizeAliasKey(rawName);
+      if (!target) return [];
+      const scored = standardMetrics.map(m => {
+        let best = diceSimilarity(target, normalizeAliasKey(m.name));
+        (m.aliases || []).forEach(a => {
+          const s = diceSimilarity(target, normalizeAliasKey(a));
+          if (s > best) best = s;
+        });
+        return { metric: m, score: best };
+      });
+      return scored
+        .filter(x => x.score >= 0.35)
+        .sort((a, b) => b.score - a.score)
+        .slice(0, 3)
+        .map(x => x.metric);
+    }
+
+    function checkValueStatus(value, metric) {
+      if (typeof value === 'string') {
+        if (/異常|陽性|\+|偏高|偏低|過高|過低|脂肪肝|結節|息肉/.test(value)) return 'abnormal';
+        return 'normal';
+      }
+      if (typeof value !== 'number' || !metric) return 'normal';
+      if (metric.refMin !== '' && metric.refMin !== null && !isNaN(Number(metric.refMin)) && value < Number(metric.refMin)) return 'low';
+      if (metric.refMax !== '' && metric.refMax !== null && !isNaN(Number(metric.refMax)) && value > Number(metric.refMax)) return 'high';
+      return 'normal';
+    }
+
+    // 把既有紀錄（相容舊版 metrics 物件與新版 metricsById）轉成統一格式，方便查詢與畫圖
+    function getVisitMetricsById(visit, metricMap, aliasMap) {
+      if (visit?.metricsById && Object.keys(visit.metricsById).length > 0) {
+        return visit.metricsById;
+      }
+      const res = {};
+      Object.entries(visit?.metrics || {}).forEach(([k, v]) => {
+        const id = resolveMetric(k, null, metricMap, aliasMap) || slugifyCustomId(k);
+        const std = metricMap[id];
+        res[id] = {
+          value: v,
+          rawName: k,
+          unit: std?.unit || '',
+          canonicalName: std?.name || k
+        };
+      });
+      return res;
+    }
+
+    // ==========================================
+    // 子元件：年度檢查智能建議
+    // ==========================================
+    const SmartRecommendations = ({ data, metricMap, aliasMap }) => {
       if (!data) return null;
       const sorted = [...data].sort((a, b) => new Date(b.date) - new Date(a.date));
-      let lastLungCT = null; let lastGastro = null;
+      let lastLungCT = null;
+      let lastGastro = null;
+
       for (const record of sorted) {
-        const keys = Object.keys(record.metrics || {});
-        if (!lastLungCT && keys.some(k => k.includes('肺部CT') || k.includes('電腦斷層'))) lastLungCT = record.date;
-        if (!lastGastro && keys.some(k => k.includes('腸胃鏡') || k.includes('大腸鏡') || k.includes('胃鏡'))) lastGastro = record.date;
+        const byId = getVisitMetricsById(record, metricMap, aliasMap);
+        const ids = Object.keys(byId);
+        const names = Object.keys(record.metrics || {});
+        if (!lastLungCT && (ids.includes('lung_ct') || names.some(k => k.includes('肺部CT') || k.includes('電腦斷層') || k.toUpperCase().includes('LDCT')))) {
+          lastLungCT = record.date;
+        }
+        if (!lastGastro && (ids.includes('gi_scope') || ids.includes('gastroscopy') || ids.includes('colonoscopy') || names.some(k => k.includes('腸胃鏡') || k.includes('大腸鏡') || k.includes('胃鏡')))) {
+          lastGastro = record.date;
+        }
       }
+
       const msPerYear = 1000 * 60 * 60 * 24 * 365.25;
       const rules = [
-        { name: '肺部CT', interval: 2, lastDate: lastLungCT },
-        { name: '腸胃鏡', interval: 5, lastDate: lastGastro }
+        { name: '肺部CT (LDCT)', interval: 2, lastDate: lastLungCT },
+        { name: '腸胃鏡檢查', interval: 5, lastDate: lastGastro }
       ];
+
       return (
         <div className="bg-white p-5 rounded-3xl shadow-[0_8px_30px_rgb(0,0,0,0.04)] border border-slate-100 mb-6">
-          <h3 className="text-base font-extrabold text-slate-800 flex items-center gap-2 mb-4"><Icon name="stethoscope" size={22} className="text-blue-500" /> 年度檢查智能建議</h3>
+          <h3 className="text-base font-extrabold text-slate-800 flex items-center gap-2 mb-4">
+            <Icon name="stethoscope" size={22} className="text-blue-500" /> 年度檢查智能建議
+          </h3>
           <div className="space-y-3">
             {rules.map(rule => {
-              let isUrgent = false; let msg = '';
-              if (!rule.lastDate) { isUrgent = true; msg = '從未有紀錄，建議安排檢查'; } 
-              else {
+              let isUrgent = false;
+              let msg = '';
+              if (!rule.lastDate) {
+                isUrgent = true;
+                msg = '從未有紀錄，建議安排檢查';
+              } else {
                 const years = (new Date() - new Date(rule.lastDate)) / msPerYear;
-                if (years >= rule.interval) { isUrgent = true; msg = `已超過 ${rule.interval} 年未檢 (上次: ${rule.lastDate})`; } 
-                else { msg = `尚在安全期內 (上次: ${rule.lastDate})`; }
+                if (years >= rule.interval) {
+                  isUrgent = true;
+                  msg = `已超過 ${rule.interval} 年未檢 (上次: ${rule.lastDate})`;
+                } else {
+                  msg = `尚在安全期內 (上次: ${rule.lastDate})`;
+                }
               }
               return (
                 <div key={rule.name} className={`flex items-start gap-3.5 p-4 rounded-2xl border transition-colors ${isUrgent ? 'bg-orange-50/50 border-orange-100' : 'bg-emerald-50/30 border-emerald-100/60'}`}>
-                  {isUrgent ? <Icon name="warning" size={24} className="text-orange-500 shrink-0 mt-0.5" /> : <Icon name="health_and_safety" size={24} className="text-emerald-500 shrink-0 mt-0.5" />}
+                  {isUrgent
+                    ? <Icon name="warning" size={24} className="text-orange-500 shrink-0 mt-0.5" />
+                    : <Icon name="health_and_safety" size={24} className="text-emerald-500 shrink-0 mt-0.5" />}
                   <div>
-                    <div className={`font-bold text-sm ${isUrgent ? 'text-orange-800' : 'text-emerald-800'}`}>{rule.name} <span className="text-xs font-medium opacity-60 ml-1">(建議每{rule.interval}年)</span></div>
+                    <div className={`font-bold text-sm ${isUrgent ? 'text-orange-800' : 'text-emerald-800'}`}>
+                      {rule.name} <span className="text-xs font-medium opacity-60 ml-1">(建議每{rule.interval}年)</span>
+                    </div>
                     <div className={`text-xs mt-1.5 font-medium ${isUrgent ? 'text-orange-600' : 'text-emerald-600'}`}>{msg}</div>
                   </div>
                 </div>
@@ -71,215 +367,905 @@
       );
     };
 
-    const LineChart = ({ data, dataKey, title, color, unit }) => {
-      if (!data || data.length === 0) return null;
-      const validData = data.filter(d => typeof d.metrics?.[dataKey] === 'number');
-      if (validData.length === 0) return null;
-      const values = validData.map(d => d.metrics[dataKey]);
-      const max = Math.max(...values) * 1.1; const min = Math.max(0, Math.min(...values) * 0.9);
-      const range = max - min || 1; const width = 300; const height = 120; const paddingX = 20; const paddingY = 25;
-      const points = validData.map((d, i) => {
-        const x = (i / (validData.length - 1 || 1)) * (width - paddingX * 2) + paddingX;
-        const y = height - paddingY - ((d.metrics[dataKey] - min) / range) * (height - paddingY * 2);
-        return { x, y, recordDate: d.date, value: d.metrics[dataKey] };
+    // ==========================================
+    // 子元件：帶標準參考區間的趨勢折線圖
+    // ==========================================
+    const LineChart = ({ pointsData, metric, color = '#2563eb' }) => {
+      if (!pointsData || pointsData.length === 0 || !metric) return null;
+      const values = pointsData.map(p => p.value);
+      const refMin = metric.refMin !== '' && metric.refMin !== null && !isNaN(Number(metric.refMin)) ? Number(metric.refMin) : null;
+      const refMax = metric.refMax !== '' && metric.refMax !== null && !isNaN(Number(metric.refMax)) ? Number(metric.refMax) : null;
+
+      const allNums = [...values];
+      if (refMin !== null) allNums.push(refMin);
+      if (refMax !== null) allNums.push(refMax);
+
+      const rawMax = Math.max(...allNums);
+      const rawMin = Math.min(...allNums);
+      const pad = (rawMax - rawMin) * 0.18 || Math.abs(rawMax * 0.1) || 1;
+      const max = rawMax + pad;
+      const min = Math.max(0, rawMin - pad);
+      const range = max - min || 1;
+
+      const width = 300;
+      const height = 135;
+      const paddingX = 24;
+      const paddingY = 26;
+
+      const toY = (v) => height - paddingY - ((v - min) / range) * (height - paddingY * 2);
+
+      const points = pointsData.map((d, i) => {
+        const x = pointsData.length === 1
+          ? width / 2
+          : (i / (pointsData.length - 1)) * (width - paddingX * 2) + paddingX;
+        const y = toY(d.value);
+        const status = checkValueStatus(d.value, metric);
+        return { x, y, date: d.date, value: d.value, status };
       });
+
       const polylinePoints = points.map(p => `${p.x},${p.y}`).join(' ');
+      const latest = points[points.length - 1];
+      const refBandTop = refMax !== null ? toY(refMax) : paddingY;
+      const refBandBottom = refMin !== null ? toY(refMin) : height - paddingY;
+      const hasRefBand = refMin !== null || refMax !== null;
+
       return (
-        <div className="bg-white p-5 rounded-3xl shadow-[0_8px_30px_rgb(0,0,0,0.04)] border border-slate-100 mb-4 transition-all hover:shadow-md">
-          <div className="flex justify-between items-center mb-5"><h3 className="text-sm font-extrabold text-slate-700 flex items-center gap-2">{title}</h3><span className="text-xs font-bold text-slate-400 bg-slate-50 px-2 py-1 rounded-md">{unit || '數值'}</span></div>
+        <div className="bg-white p-5 rounded-3xl shadow-[0_8px_30px_rgb(0,0,0,0.04)] border border-slate-100 mb-4">
+          <div className="flex justify-between items-start mb-4 gap-2">
+            <div>
+              <h3 className="text-sm font-extrabold text-slate-800 flex items-center gap-2">
+                {metric.name}
+                <span className="text-[10px] font-bold text-slate-400 bg-slate-100 px-2 py-0.5 rounded-full">{metric.category}</span>
+              </h3>
+              {hasRefBand && (
+                <div className="text-[11px] text-slate-400 mt-1 font-medium">
+                  參考標準：{refMin !== null ? refMin : '—'} ~ {refMax !== null ? refMax : '—'} {metric.unit}
+                </div>
+              )}
+            </div>
+            <div className="text-right shrink-0">
+              <span className={`text-sm font-extrabold px-2.5 py-1 rounded-xl ${
+                latest.status === 'normal' ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-600'
+              }`}>
+                {latest.value} <span className="text-[10px] font-bold opacity-75">{metric.unit}</span>
+              </span>
+            </div>
+          </div>
+
           <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-auto overflow-visible">
-            <line x1={paddingX} y1={height - paddingY} x2={width - paddingX} y2={height - paddingY} stroke="#f1f5f9" strokeWidth="1.5" />
-            <line x1={paddingX} y1={paddingY} x2={width - paddingX} y2={paddingY} stroke="#f1f5f9" strokeWidth="1.5" strokeDasharray="4 4" />
-            <polyline points={polylinePoints} fill="none" stroke={color} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
-            {points.map((p, i) => (
+            {hasRefBand && (
+              <rect
+                x={paddingX}
+                y={Math.min(refBandTop, refBandBottom)}
+                width={width - paddingX * 2}
+                height={Math.max(4, Math.abs(refBandBottom - refBandTop))}
+                fill="#ecfdf5"
+                rx="6"
+              />
+            )}
+            <line x1={paddingX} y1={height - paddingY} x2={width - paddingX} y2={height - paddingY} stroke="#e2e8f0" strokeWidth="1.2" />
+            {points.length > 1 && (
+              <polyline points={polylinePoints} fill="none" stroke={color} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+            )}
+            {points.map((p, i) => {
+              const dotColor = p.status === 'normal' ? color : '#e11d48';
+              return (
                 <g key={i}>
-                  <circle cx={p.x} cy={p.y} r="4.5" fill="#fff" stroke={color} strokeWidth="2.5" />
-                  <text x={p.x} y={p.y - 12} fontSize="11" fontWeight="800" textAnchor="middle" fill="#334155">{p.value}</text>
-                  <text x={p.x} y={height - 2} fontSize="10" fontWeight="600" textAnchor="middle" fill="#94a3b8">{p.recordDate.substring(0, 4)}</text>
+                  <circle cx={p.x} cy={p.y} r="5" fill="#fff" stroke={dotColor} strokeWidth="2.5" />
+                  <text x={p.x} y={p.y - 11} fontSize="10.5" fontWeight="800" textAnchor="middle" fill={p.status === 'normal' ? '#334155' : '#e11d48'}>
+                    {p.value}
+                  </text>
+                  <text x={p.x} y={height - 4} fontSize="9.5" fontWeight="600" textAnchor="middle" fill="#94a3b8">
+                    {p.date.length >= 7 ? p.date.substring(0, 7) : p.date}
+                  </text>
                 </g>
-            ))}
+              );
+            })}
           </svg>
         </div>
       );
     };
 
-    const HistoryList = ({ data }) => {
+    // ==========================================
+    // 子元件：歷年檢查明細（依分類整理 + 異常標色）
+    // ==========================================
+    const HistoryList = ({ data, metricMap, aliasMap }) => {
       const [expandedId, setExpandedId] = useState(null);
       if (!data || data.length === 0) return null;
       const sortedData = [...data].sort((a, b) => new Date(b.date) - new Date(a.date));
+
       return (
         <div className="mt-8 space-y-4 pb-6">
-          <h2 className="text-lg font-extrabold text-slate-800 flex items-center gap-2 mb-4"><Icon name="history" size={22} className="text-blue-500"/> 歷年檢查明細</h2>
+          <h2 className="text-lg font-extrabold text-slate-800 flex items-center gap-2 mb-4">
+            <Icon name="history" size={22} className="text-blue-500" /> 歷年檢查明細
+          </h2>
           {sortedData.map((record, idx) => {
             const isExpanded = expandedId === idx;
-            const metricsCount = Object.keys(record.metrics || {}).length;
+            const byId = getVisitMetricsById(record, metricMap, aliasMap);
+            const entries = Object.entries(byId);
+            const abnormalCount = entries.filter(([id, item]) => checkValueStatus(item.value, metricMap[id]) !== 'normal').length;
+
+            // 按分類分組
+            const grouped = {};
+            entries.forEach(([id, item]) => {
+              const cat = metricMap[id]?.category || '其他';
+              if (!grouped[cat]) grouped[cat] = [];
+              grouped[cat].push({ id, ...item, std: metricMap[id] });
+            });
+
             return (
-              <div key={idx} className="bg-white rounded-3xl shadow-[0_4px_20px_rgb(0,0,0,0.03)] border border-slate-100 overflow-hidden transition-all">
+              <div key={`${record.date}_${idx}`} className="bg-white rounded-3xl shadow-[0_4px_20px_rgb(0,0,0,0.03)] border border-slate-100 overflow-hidden transition-all">
                 <button onClick={() => setExpandedId(isExpanded ? null : idx)} className="w-full p-5 flex justify-between items-center text-left hover:bg-slate-50 transition-colors">
                   <div>
-                    <div className="font-extrabold text-slate-800 text-base">{record.date}</div>
-                    <div className="text-xs text-slate-500 mt-2 flex items-center gap-2.5">
-                       <span className="bg-blue-50/80 text-blue-600 px-2.5 py-1 rounded-lg font-bold">{record.hospital || '未記錄醫院'}</span>
-                       <span className="font-medium text-slate-400">共 {metricsCount} 項紀錄</span>
+                    <div className="font-extrabold text-slate-800 text-base flex items-center gap-2">
+                      {record.date}
+                      {abnormalCount > 0 && (
+                        <span className="text-[10px] font-extrabold bg-rose-50 text-rose-600 px-2 py-0.5 rounded-full">
+                          {abnormalCount} 項紅字
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-xs text-slate-500 mt-2 flex items-center gap-2.5 flex-wrap">
+                      <span className="bg-blue-50/80 text-blue-600 px-2.5 py-1 rounded-lg font-bold">{record.hospital || '未記錄醫院'}</span>
+                      <span className="font-medium text-slate-400">共 {entries.length} 項標準指標</span>
                     </div>
                   </div>
-                  <div className={`p-2 rounded-full transition-colors ${isExpanded ? 'bg-blue-50 text-blue-600' : 'bg-slate-50 text-slate-400'}`}><Icon name={isExpanded ? "expand_less" : "expand_more"} size={22} /></div>
+                  <div className={`p-2 rounded-full transition-colors ${isExpanded ? 'bg-blue-50 text-blue-600' : 'bg-slate-50 text-slate-400'}`}>
+                    <Icon name={isExpanded ? "expand_less" : "expand_more"} size={22} />
+                  </div>
                 </button>
                 {isExpanded && (
-                  <div className="px-5 pb-5 pt-2 bg-slate-50/50">
-                     <div className="grid grid-cols-2 gap-y-4 gap-x-5 border-t border-slate-100 pt-4">
-                        {Object.entries(record.metrics || {}).map(([k, v]) => (
-                           <div key={k} className="flex flex-col">
-                             <span className="text-[11px] font-medium text-slate-400 mb-1">{k}</span>
-                             <span className={`text-sm font-extrabold ${typeof v === 'string' && v.includes('異常') ? 'text-rose-500' : 'text-slate-700'}`}>{v}</span>
-                           </div>
-                        ))}
-                     </div>
+                  <div className="px-5 pb-5 pt-2 bg-slate-50/50 space-y-4">
+                    {Object.entries(grouped).map(([cat, list]) => (
+                      <div key={cat} className="border-t border-slate-100 pt-3">
+                        <div className="text-[11px] font-extrabold text-blue-600/80 mb-2.5">{cat}</div>
+                        <div className="grid grid-cols-2 gap-y-3 gap-x-4">
+                          {list.map(item => {
+                            const st = checkValueStatus(item.value, item.std);
+                            return (
+                              <div key={item.id} className="flex flex-col bg-white p-2.5 rounded-xl border border-slate-100">
+                                <span className="text-[11px] font-bold text-slate-500 truncate">{item.canonicalName}</span>
+                                <div className="flex items-baseline gap-1 mt-0.5">
+                                  <span className={`text-sm font-extrabold ${st !== 'normal' ? 'text-rose-500' : 'text-slate-800'}`}>
+                                    {item.value}
+                                  </span>
+                                  {item.unit && <span className="text-[10px] text-slate-400 font-medium">{item.unit}</span>}
+                                  {st === 'high' && <span className="text-[10px] font-extrabold text-rose-500">↑</span>}
+                                  {st === 'low' && <span className="text-[10px] font-extrabold text-amber-500">↓</span>}
+                                </div>
+                                {item.rawName && item.rawName !== item.canonicalName && (
+                                  <span className="text-[10px] text-slate-400 truncate mt-0.5">原文：{item.rawName}</span>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
                   </div>
                 )}
               </div>
-            )
+            );
           })}
         </div>
       );
     };
 
+    // ==========================================
+    // 主應用 App
+    // ==========================================
     function App() {
-      const [activeTab, setActiveTab] = useState('dashboard');
-      const [familyData, setFamilyData] = useState(initialMockData);
-      
+      const [activeTab, setActiveTab] = useState('dashboard'); // dashboard | upload | dictionary
+      const [familyData, setFamilyData] = useState(() => {
+        const init = {};
+        DEFAULT_MEMBERS.forEach(m => init[m] = []);
+        return init;
+      });
+      const [cloudStdMetrics, setCloudStdMetrics] = useState([]);
+      const [cloudAliases, setCloudAliases] = useState({});
+      const [dictVersion, setDictVersion] = useState(0); // 用於 localStorage 更新後觸發重算
+      const [backendSchemaVersion, setBackendSchemaVersion] = useState(1);
+
       const [isLoadingData, setIsLoadingData] = useState(true);
       const [selectedMember, setSelectedMember] = useState('Bigi');
-      const [selectedImages, setSelectedImages] = useState([]); 
+      const [selectedImages, setSelectedImages] = useState([]);
       const [isAnalyzing, setIsAnalyzing] = useState(false);
-      const [parsedData, setParsedData] = useState(null);
+
+      // 結構化審查資料（核心去重狀態）
+      const [reviewState, setReviewState] = useState(null);
+      // reviewState = { date, hospital, batchDedupCount, items: [ { uid, rawName, value, unit, metricId, mode: 'matched'|'merge'|'create_new', customName, customCategory, skip, matchSource, editingMap } ] }
+
       const [uploadStatus, setUploadStatus] = useState('');
-      const [newMetricName, setNewMetricName] = useState('');
-      const [newMetricValue, setNewMetricValue] = useState('');
-      const [retryMessage, setRetryMessage] = useState('');
+      const [saveSummary, setSaveSummary] = useState('');
+
+      // 手動補登欄位
+      const [manualMetricId, setManualMetricId] = useState('weight');
+      const [manualCustomName, setManualCustomName] = useState('');
+      const [manualValue, setManualValue] = useState('');
+
+      // 趨勢圖分類篩選
+      const [trendCategory, setTrendCategory] = useState('全部');
+
+      // 字典管理頁狀態
+      const [dictSearch, setDictSearch] = useState('');
+      const [dictCategory, setDictCategory] = useState('全部');
+      const [addingAliasFor, setAddingAliasFor] = useState(null);
+      const [newAliasInput, setNewAliasInput] = useState('');
+      const [mergingMetricId, setMergingMetricId] = useState(null);
+      const [mergeTargetId, setMergeTargetId] = useState('');
+      const [isMerging, setIsMerging] = useState(false);
 
       const cameraInputRef = useRef(null);
       const galleryInputRef = useRef(null);
 
+      // 合併 內建 + 雲端 + 本地記憶 的完整標準字典與別名對照
+      const { standardMetrics, metricMap, aliasMap } = useMemo(
+        () => buildDictionaryState(cloudStdMetrics, cloudAliases),
+        [cloudStdMetrics, cloudAliases, dictVersion]
+      );
+
+      // 載入雲端資料與字典
       useEffect(() => {
         const fetchCloudData = async () => {
           try {
-            if (!GOOGLE_SCRIPT_URL.includes("script.google.com")) { 
-              setIsLoadingData(false); return; 
+            if (!GOOGLE_SCRIPT_URL.includes("script.google.com")) {
+              setIsLoadingData(false);
+              return;
             }
             const res = await fetch(GOOGLE_SCRIPT_URL, { redirect: 'follow' });
-            const text = await res.text(); 
+            const text = await res.text();
             if (text.trim().startsWith('<')) {
-              setIsLoadingData(false); return;
+              setIsLoadingData(false);
+              return;
             }
-            try {
-              const json = JSON.parse(text);
-              if (json.status === 'success' && json.data) {
-                const mergedData = { "老爸": [], "老媽": [], "尼上": [], "Bigi": [], ...json.data };
-                setFamilyData(mergedData);
+            const json = JSON.parse(text);
+            if (json.status === 'success') {
+              if (json.data) {
+                const base = {};
+                DEFAULT_MEMBERS.forEach(m => base[m] = []);
+                setFamilyData({ ...base, ...json.data });
               }
-            } catch(e) {}
-          } catch (error) {} finally { 
-            setIsLoadingData(false); 
+              if (Array.isArray(json.standardMetrics)) {
+                setCloudStdMetrics(json.standardMetrics);
+              }
+              if (json.aliases && typeof json.aliases === 'object') {
+                setCloudAliases(json.aliases);
+              }
+              if (json.schemaVersion) {
+                setBackendSchemaVersion(json.schemaVersion);
+              }
+            }
+          } catch (error) {
+            console.warn('載入雲端資料失敗，使用本機狀態：', error);
+          } finally {
+            setIsLoadingData(false);
           }
         };
         fetchCloudData();
       }, []);
 
+      // 查詢某成員在指定日期已存在的紀錄（metricId -> value）
+      const getExistingMapForDate = (member, dateStr) => {
+        const visits = familyData[member] || [];
+        const matchedVisits = visits.filter(v => String(v.date || '').substring(0, 10) === dateStr);
+        const existing = {};
+        matchedVisits.forEach(v => {
+          const byId = getVisitMetricsById(v, metricMap, aliasMap);
+          Object.entries(byId).forEach(([id, item]) => {
+            existing[id] = item.value;
+          });
+        });
+        return existing;
+      };
+
+      // 將 AI（或舊版 API / 測試資料）的結果轉成去重審查清單
+      const buildReviewFromExtracted = (extracted) => {
+        const date = (!extracted.date || extracted.date === 'YYYY-MM-DD')
+          ? new Date().toISOString().split('T')[0]
+          : extracted.date;
+        const hospital = extracted.hospital || '';
+
+        // 統一格式：支援新版 items 陣列，也相容舊版 metrics 物件
+        const rawItems = Array.isArray(extracted.items)
+          ? extracted.items
+          : Object.entries(extracted.metrics || {}).map(([k, v]) => ({
+              raw_name: k,
+              metric_id: null,
+              value: v,
+              unit: '',
+              suggested_category: '其他'
+            }));
+
+        const existingOnDate = getExistingMapForDate(selectedMember, date);
+        const seenDedupKeys = new Map();
+        const items = [];
+        let batchDedupCount = 0;
+
+        rawItems.forEach((raw, idx) => {
+          const rawName = String(raw.raw_name || '').trim();
+          if (!rawName || raw.value === '' || raw.value === null || raw.value === undefined) return;
+
+          const matchedId = resolveMetric(rawName, raw.metric_id, metricMap, aliasMap);
+          const dedupKey = matchedId ? `id:${matchedId}` : `raw:${normalizeAliasKey(rawName)}`;
+
+          const numVal = (raw.value !== '' && !isNaN(Number(raw.value)) && typeof raw.value !== 'boolean')
+            ? Number(raw.value)
+            : String(raw.value);
+
+          const existingVal = matchedId && existingOnDate[matchedId] !== undefined ? existingOnDate[matchedId] : null;
+          const isSameVal = existingVal !== null && String(existingVal) === String(numVal);
+
+          const itemObj = {
+            uid: `item_${Date.now()}_${idx}`,
+            rawName,
+            value: numVal,
+            unit: raw.unit || (matchedId ? metricMap[matchedId].unit : ''),
+            metricId: matchedId,
+            mode: matchedId ? 'matched' : 'merge', // 未知項目預設引導「歸併至現有項目」
+            customName: rawName,
+            customCategory: raw.suggested_category || '其他',
+            skip: isSameVal, // 若同日數值完全一致，預設略過不重複寫入
+            matchSource: matchedId ? (raw.match_source || 'alias') : 'new',
+            editingMap: false,
+            mergedRawNames: [rawName]
+          };
+
+          if (seenDedupKeys.has(dedupKey)) {
+            batchDedupCount++;
+            const prevIdx = seenDedupKeys.get(dedupKey);
+            const prevItem = items[prevIdx];
+            const mergedNames = Array.from(new Set([...(prevItem.mergedRawNames || []), rawName]));
+            items[prevIdx] = { ...itemObj, uid: prevItem.uid, mergedRawNames: mergedNames };
+          } else {
+            seenDedupKeys.set(dedupKey, items.length);
+            items.push(itemObj);
+          }
+        });
+
+        setReviewState({
+          date,
+          hospital,
+          isDemo: Boolean(extracted._isDemo),
+          batchDedupCount,
+          items
+        });
+      };
+
       const handleImagesChange = async (e) => {
         const files = Array.from(e.target.files);
         if (files.length > 0) {
-          const promises = files.map(file => {
-            return new Promise((resolve) => {
-              const reader = new FileReader();
-              reader.onloadend = () => resolve(reader.result);
-              reader.readAsDataURL(file);
-            });
-          });
+          const promises = files.map(file => new Promise((resolve) => {
+            const reader = new FileReader();
+            reader.onloadend = () => resolve(reader.result);
+            reader.readAsDataURL(file);
+          }));
           const base64Images = await Promise.all(promises);
           setSelectedImages(prev => [...prev, ...base64Images]);
-          setParsedData(null);
+          setReviewState(null);
           setUploadStatus('');
-          setRetryMessage('');
+          setSaveSummary('');
           e.target.value = null;
         }
       };
 
       const analyzeImage = async () => {
         if (selectedImages.length === 0) return;
-        setIsAnalyzing(true); setUploadStatus(''); setRetryMessage('');
+        setIsAnalyzing(true);
+        setUploadStatus('');
+        setSaveSummary('');
 
         try {
-          // ✨ 改向 Google Apps Script 請求解析，保護金鑰！
           const response = await fetch(GOOGLE_SCRIPT_URL, {
             method: 'POST',
             body: JSON.stringify({ action: 'analyze', images: selectedImages })
           });
-
           const result = await response.json();
           if (result.status === 'error') throw new Error(result.message);
-
-          let extractedData = result.data;
-          if (!extractedData.date || extractedData.date === "YYYY-MM-DD") extractedData.date = new Date().toISOString().split('T')[0];
-          setParsedData(extractedData);
-          setRetryMessage('');
-          
-        } catch (error) { alert(`分析失敗：${error.message}`); setRetryMessage(''); } finally { setIsAnalyzing(false); }
+          buildReviewFromExtracted(result.data || {});
+        } catch (error) {
+          alert(`分析失敗：${error.message}`);
+        } finally {
+          setIsAnalyzing(false);
+        }
       };
 
-      const saveToGoogleSheets = async () => {
-        if (!parsedData) return;
-        setUploadStatus('uploading');
-        
-        const cleanMetrics = {};
-        Object.entries(parsedData.metrics || {}).forEach(([k, v]) => {
-          if (v !== '' && v !== null && v !== undefined) cleanMetrics[k] = v;
+      // 內建模擬測試：讓使用者免拍照就能直接體驗「同義詞自動對應 + 批次去重 + 同日衝突 + 未知項目學習別名」
+      const runDemoDeduplication = () => {
+        const today = new Date().toISOString().split('T')[0];
+        const demoPayload = {
+          _isDemo: true,
+          date: today,
+          hospital: '台大醫院健康管理中心 (模擬測試)',
+          items: [
+            { raw_name: '體重(kg)', metric_id: null, value: 68.5, unit: 'kg' },
+            { raw_name: 'AC Sugar', metric_id: null, value: 96, unit: 'mg/dL' },
+            { raw_name: '飯前血糖', metric_id: null, value: 96, unit: 'mg/dL' }, // 同批次同義重複！會被自動去重
+            { raw_name: 'GPT(ALT)', metric_id: null, value: 44, unit: 'U/L' },
+            { raw_name: 'LDL-C', metric_id: null, value: 138, unit: 'mg/dL' },
+            { raw_name: '低密度脂蛋白膽固醇', metric_id: null, value: 138, unit: 'mg/dL' }, // 同批次重複！
+            { raw_name: 'Sp.Gr', metric_id: null, value: 1.020, unit: '' },
+            { raw_name: '血清鐵蛋白 Ferritin', metric_id: null, value: 112, unit: 'ng/mL', suggested_category: '電解質與營養' } // 未知新項目！
+          ]
+        };
+        setSelectedImages(['__demo__']);
+        setUploadStatus('');
+        setSaveSummary('');
+        buildReviewFromExtracted(demoPayload);
+      };
+
+      // 當審查頁修改「檢查日期」或「成員」時，即時比對該日既有紀錄
+      const existingOnReviewDate = useMemo(() => {
+        if (!reviewState?.date) return {};
+        return getExistingMapForDate(selectedMember, reviewState.date);
+      }, [familyData, selectedMember, reviewState?.date, metricMap, aliasMap]);
+
+      const handleReviewDateChange = (newDate) => {
+        const existingMap = getExistingMapForDate(selectedMember, newDate);
+        setReviewState(prev => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            date: newDate,
+            items: prev.items.map(it => {
+              const ex = it.metricId ? existingMap[it.metricId] : undefined;
+              const same = ex !== undefined && String(ex) === String(it.value);
+              return { ...it, skip: same };
+            })
+          };
         });
-        
-        const dataToSave = { action: 'save', ...parsedData, metrics: cleanMetrics, member: selectedMember };
+      };
+
+      const updateReviewItem = (uid, patch) => {
+        setReviewState(prev => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            items: prev.items.map(it => it.uid === uid ? { ...it, ...patch } : it)
+          };
+        });
+      };
+
+      const removeReviewItem = (uid) => {
+        setReviewState(prev => prev ? { ...prev, items: prev.items.filter(it => it.uid !== uid) } : prev);
+      };
+
+      // 手動加入一筆標準化項目到審查清單
+      const handleAddManualItem = () => {
+        if (!manualValue.trim()) return;
+        const val = !isNaN(Number(manualValue)) ? Number(manualValue) : manualValue.trim();
+
+        if (manualMetricId === '__new__') {
+          const name = manualCustomName.trim();
+          if (!name) return;
+          const resolved = resolveMetric(name, null, metricMap, aliasMap);
+          setReviewState(prev => {
+            const base = prev || { date: new Date().toISOString().split('T')[0], hospital: '', batchDedupCount: 0, items: [] };
+            return {
+              ...base,
+              items: [...base.items, {
+                uid: `manual_${Date.now()}`,
+                rawName: name,
+                value: val,
+                unit: resolved ? metricMap[resolved].unit : '',
+                metricId: resolved,
+                mode: resolved ? 'matched' : 'create_new',
+                customName: name,
+                customCategory: '其他',
+                skip: false,
+                matchSource: resolved ? 'alias' : 'manual_new',
+                editingMap: false,
+                mergedRawNames: [name]
+              }]
+            };
+          });
+          setManualCustomName('');
+          setManualValue('');
+          return;
+        }
+
+        const std = metricMap[manualMetricId];
+        if (!std) return;
+        setReviewState(prev => {
+          const base = prev || { date: new Date().toISOString().split('T')[0], hospital: '', batchDedupCount: 0, items: [] };
+          const existsIdx = base.items.findIndex(it => it.metricId === std.id);
+          const newItem = {
+            uid: `manual_${Date.now()}`,
+            rawName: std.name,
+            value: val,
+            unit: std.unit,
+            metricId: std.id,
+            mode: 'matched',
+            customName: std.name,
+            customCategory: std.category,
+            skip: false,
+            matchSource: 'manual',
+            editingMap: false,
+            mergedRawNames: [std.name]
+          };
+          const nextItems = [...base.items];
+          if (existsIdx >= 0) {
+            nextItems[existsIdx] = { ...nextItems[existsIdx], value: val, skip: false };
+          } else {
+            nextItems.push(newItem);
+          }
+          return { ...base, items: nextItems };
+        });
+        setManualValue('');
+      };
+
+      // 儲存：自動學習新別名 + 建立核准的新標準項目 + Upsert 合併寫入雲端與本地狀態
+      const saveToGoogleSheets = async () => {
+        if (!reviewState) return;
+
+        // 檢查是否還有未決定歸併目標的未知項目
+        const unresolved = reviewState.items.filter(it => !it.skip && !it.metricId && it.mode === 'merge');
+        if (unresolved.length > 0) {
+          alert(`還有 ${unresolved.length} 個未收錄項目尚未選擇「歸併到哪個標準項目」或切換為「建立新標準項目」：\n${unresolved.map(u => u.rawName).join('、')}`);
+          return;
+        }
+
+        setUploadStatus('uploading');
+        const newStandardMetrics = [];
+        const newAliases = [];
+        const itemsToSave = [];
+        const legacyMetricsObj = {};
+
+        const localStd = JSON.parse(localStorage.getItem(LOCAL_STD_KEY) || '[]');
+        const localAliases = JSON.parse(localStorage.getItem(LOCAL_ALIASES_KEY) || '{}');
+
+        reviewState.items.forEach(it => {
+          if (it.skip || it.value === '' || it.value === null || it.value === undefined) return;
+
+          let finalMetricId = it.metricId;
+          let finalCanonicalName = '';
+          let finalUnit = it.unit || '';
+
+          if (!finalMetricId && it.mode === 'create_new') {
+            const cleanName = (it.customName || it.rawName).trim();
+            finalMetricId = slugifyCustomId(cleanName);
+            finalCanonicalName = cleanName;
+            const newStdObj = {
+              id: finalMetricId,
+              name: cleanName,
+              category: it.customCategory || '其他',
+              unit: finalUnit,
+              refMin: '',
+              refMax: '',
+              type: typeof it.value === 'number' ? 'number' : 'text',
+              aliases: Array.from(new Set([cleanName, it.rawName, ...(it.mergedRawNames || [])]))
+            };
+            if (!metricMap[finalMetricId]) {
+              newStandardMetrics.push(newStdObj);
+              if (!localStd.some(s => s.id === finalMetricId)) localStd.push(newStdObj);
+            }
+          } else if (finalMetricId) {
+            const std = metricMap[finalMetricId];
+            finalCanonicalName = std ? std.name : it.rawName;
+            finalUnit = finalUnit || (std ? std.unit : '');
+          }
+
+          if (!finalMetricId) return;
+
+          // 若原始名稱尚未在別名表中，自動記錄學習！
+          const namesToLearn = Array.from(new Set([it.rawName, ...(it.mergedRawNames || [])]));
+          namesToLearn.forEach(raw => {
+            const k = normalizeAliasKey(raw);
+            if (k && aliasMap[k] !== finalMetricId) {
+              newAliases.push({ raw, metricId: finalMetricId });
+              localAliases[raw] = finalMetricId;
+            }
+          });
+
+          itemsToSave.push({
+            metric_id: finalMetricId,
+            canonical_name: finalCanonicalName,
+            raw_name: it.rawName,
+            value: it.value,
+            unit: finalUnit
+          });
+          legacyMetricsObj[finalCanonicalName] = it.value;
+        });
+
+        if (itemsToSave.length === 0) {
+          setUploadStatus('');
+          alert('沒有需要寫入的新增或更新項目（皆已略過或為空）。');
+          return;
+        }
+
+        // 立刻寫入本地快取，確保下次辨識馬上記得
+        localStorage.setItem(LOCAL_STD_KEY, JSON.stringify(localStd));
+        localStorage.setItem(LOCAL_ALIASES_KEY, JSON.stringify(localAliases));
+        setDictVersion(v => v + 1);
+
+        const payload = {
+          action: 'save',
+          member: selectedMember,
+          date: reviewState.date,
+          hospital: reviewState.hospital,
+          items: itemsToSave,
+          metrics: legacyMetricsObj, // 向下相容舊版 Apps Script
+          newStandardMetrics,
+          newAliases
+        };
 
         try {
-          await fetch(GOOGLE_SCRIPT_URL, { method: 'POST', body: JSON.stringify(dataToSave) });
-          
+          let cloudSummary = null;
+          if (!reviewState.isDemo && GOOGLE_SCRIPT_URL.includes("script.google.com")) {
+            const res = await fetch(GOOGLE_SCRIPT_URL, {
+              method: 'POST',
+              body: JSON.stringify(payload)
+            });
+            try {
+              const json = await res.json();
+              if (json.summary) cloudSummary = json.summary;
+            } catch (_) {}
+          }
+
+          // 本地狀態執行與後端完全一致的 Upsert 合併（同成員 + 同日期合併，不重複新增卡片！）
           setFamilyData(prev => {
-            const newData = { ...prev };
-            if (!newData[selectedMember]) newData[selectedMember] = [];
-            newData[selectedMember] = [...newData[selectedMember], dataToSave].sort((a, b) => new Date(a.date) - new Date(b.date));
-            return newData;
+            const next = { ...prev };
+            const list = [...(next[selectedMember] || [])];
+            const existingIdx = list.findIndex(v => String(v.date || '').substring(0, 10) === reviewState.date);
+
+            if (existingIdx >= 0) {
+              const target = { ...list[existingIdx] };
+              const nextMetrics = { ...(target.metrics || {}) };
+              const nextById = { ...(getVisitMetricsById(target, metricMap, aliasMap)) };
+              itemsToSave.forEach(item => {
+                nextMetrics[item.canonical_name] = item.value;
+                nextById[item.metric_id] = {
+                  value: item.value,
+                  rawName: item.raw_name,
+                  unit: item.unit,
+                  canonicalName: item.canonical_name
+                };
+              });
+              list[existingIdx] = {
+                ...target,
+                hospital: reviewState.hospital || target.hospital,
+                metrics: nextMetrics,
+                metricsById: nextById
+              };
+            } else {
+              const metricsById = {};
+              itemsToSave.forEach(item => {
+                metricsById[item.metric_id] = {
+                  value: item.value,
+                  rawName: item.raw_name,
+                  unit: item.unit,
+                  canonicalName: item.canonical_name
+                };
+              });
+              list.push({
+                date: reviewState.date,
+                hospital: reviewState.hospital,
+                metrics: legacyMetricsObj,
+                metricsById
+              });
+            }
+            next[selectedMember] = list.sort((a, b) => new Date(a.date) - new Date(b.date));
+            return next;
           });
+
+          const summaryText = cloudSummary
+            ? `新增 ${cloudSummary.inserted} 項、更新 ${cloudSummary.updated} 項` + (cloudSummary.newAliasesAdded ? `、學習 ${cloudSummary.newAliasesAdded} 筆別名` : '')
+            : `已合併寫入 ${itemsToSave.length} 項` + (newAliases.length ? `，並記住 ${newAliases.length} 筆別名` : '');
+
+          setSaveSummary(summaryText);
           setUploadStatus('success');
-          setTimeout(() => { setActiveTab('dashboard'); setSelectedImages([]); setParsedData(null); setUploadStatus(''); }, 2000);
-        } catch (error) { setUploadStatus('error'); }
+          setTimeout(() => {
+            setActiveTab('dashboard');
+            setSelectedImages([]);
+            setReviewState(null);
+            setUploadStatus('');
+            setSaveSummary('');
+          }, 1800);
+        } catch (error) {
+          console.error(error);
+          setUploadStatus('error');
+        }
       };
 
-      const handleMetricChange = (key, val) => {
-        const num = Number(val); const finalVal = val === '' ? '' : (isNaN(num) ? val : num);
-        setParsedData({ ...parsedData, metrics: { ...(parsedData.metrics || {}), [key]: finalVal } });
+      // 手動在字典頁幫標準項目加別名
+      const handleAddDictionaryAlias = async (metricId) => {
+        const raw = newAliasInput.trim();
+        if (!raw) return;
+        const localAliases = JSON.parse(localStorage.getItem(LOCAL_ALIASES_KEY) || '{}');
+        localAliases[raw] = metricId;
+        localStorage.setItem(LOCAL_ALIASES_KEY, JSON.stringify(localAliases));
+        setDictVersion(v => v + 1);
+        setNewAliasInput('');
+        setAddingAliasFor(null);
+
+        try {
+          if (GOOGLE_SCRIPT_URL.includes("script.google.com")) {
+            await fetch(GOOGLE_SCRIPT_URL, {
+              method: 'POST',
+              body: JSON.stringify({ action: 'add_alias', raw, metricId })
+            });
+          }
+        } catch (_) {}
       };
+
+      // 一鍵合併重複／舊資料項目到標準項目（更新雲端 Records + 記住別名 + 移除舊自訂項）
+      const handleMergeDictionaryMetric = async (fromMetric) => {
+        if (!mergeTargetId || mergeTargetId === fromMetric.id) return;
+        const target = metricMap[mergeTargetId];
+        if (!target) return;
+        if (!confirm(`確定要把「${fromMetric.name}」的所有歷史紀錄合併到「${target.name}」，並永久記住別名嗎？`)) return;
+
+        setIsMerging(true);
+        try {
+          if (GOOGLE_SCRIPT_URL.includes("script.google.com")) {
+            const res = await fetch(GOOGLE_SCRIPT_URL, {
+              method: 'POST',
+              body: JSON.stringify({ action: 'merge_metric', fromMetricId: fromMetric.id, toMetricId: target.id })
+            });
+            const json = await res.json();
+            if (json.status === 'error') throw new Error(json.message);
+          }
+
+          // 同步更新本地字典、別名與畫面紀錄
+          const localAliases = JSON.parse(localStorage.getItem(LOCAL_ALIASES_KEY) || '{}');
+          localAliases[fromMetric.name] = target.id;
+          (fromMetric.aliases || []).forEach(a => { localAliases[a] = target.id; });
+          localStorage.setItem(LOCAL_ALIASES_KEY, JSON.stringify(localAliases));
+
+          const localStd = JSON.parse(localStorage.getItem(LOCAL_STD_KEY) || '[]').filter(s => s.id !== fromMetric.id);
+          localStorage.setItem(LOCAL_STD_KEY, JSON.stringify(localStd));
+          setCloudStdMetrics(prev => prev.filter(s => s.id !== fromMetric.id));
+          setDictVersion(v => v + 1);
+
+          setFamilyData(prev => {
+            const next = {};
+            Object.entries(prev).forEach(([member, visits]) => {
+              next[member] = visits.map(v => {
+                const byId = { ...getVisitMetricsById(v, metricMap, aliasMap) };
+                if (!byId[fromMetric.id]) return v;
+                const moved = byId[fromMetric.id];
+                delete byId[fromMetric.id];
+                if (!byId[target.id]) {
+                  byId[target.id] = {
+                    ...moved,
+                    canonicalName: target.name,
+                    unit: target.unit || moved.unit
+                  };
+                }
+                const nextMetrics = {};
+                Object.values(byId).forEach(it => { nextMetrics[it.canonicalName] = it.value; });
+                return { ...v, metrics: nextMetrics, metricsById: byId };
+              });
+            });
+            return next;
+          });
+
+          setMergingMetricId(null);
+          setMergeTargetId('');
+        } catch (err) {
+          alert(`合併失敗：${err.message}`);
+        } finally {
+          setIsMerging(false);
+        }
+      };
+
+      const pendingLegacyCount = useMemo(
+        () => standardMetrics.filter(m => m.category === '待整理(舊資料)').length,
+        [standardMetrics]
+      );
+
+      // 計算目前成員所有「可繪製趨勢圖的數值標準項目」
+      const memberTrendSeries = useMemo(() => {
+        const visits = [...(familyData[selectedMember] || [])].sort((a, b) => new Date(a.date) - new Date(b.date));
+        const seriesMap = {}; // metricId -> [{ date, value }]
+
+        visits.forEach(v => {
+          const byId = getVisitMetricsById(v, metricMap, aliasMap);
+          Object.entries(byId).forEach(([id, item]) => {
+            if (typeof item.value === 'number' && !isNaN(item.value)) {
+              if (!seriesMap[id]) seriesMap[id] = [];
+              seriesMap[id].push({ date: v.date, value: item.value });
+            }
+          });
+        });
+
+        const palette = ['#10b981', '#2563eb', '#f59e0b', '#8b5cf6', '#ec4899', '#06b6d4', '#ef4444'];
+        return Object.entries(seriesMap).map(([id, points], idx) => ({
+          id,
+          metric: metricMap[id] || { id, name: id, category: '其他', unit: '', refMin: '', refMax: '' },
+          points,
+          color: palette[idx % palette.length]
+        }));
+      }, [familyData, selectedMember, metricMap, aliasMap]);
+
+      const availableTrendCategories = useMemo(() => {
+        const cats = new Set(memberTrendSeries.map(s => s.metric.category));
+        return ['全部', ...Array.from(cats)];
+      }, [memberTrendSeries]);
+
+      const filteredTrendSeries = useMemo(() => {
+        if (trendCategory === '全部') return memberTrendSeries;
+        return memberTrendSeries.filter(s => s.metric.category === trendCategory);
+      }, [memberTrendSeries, trendCategory]);
+
+      // 統計審查項目狀態
+      const reviewStats = useMemo(() => {
+        if (!reviewState) return { matched: 0, duplicates: 0, pendingNew: 0, activeToWrite: 0 };
+        let matched = 0, duplicates = 0, pendingNew = 0, activeToWrite = 0;
+        reviewState.items.forEach(it => {
+          const hasExisting = it.metricId && existingOnReviewDate[it.metricId] !== undefined;
+          if (hasExisting) duplicates++;
+          if (it.metricId) matched++;
+          else if (it.mode === 'merge') pendingNew++;
+          if (!it.skip) activeToWrite++;
+        });
+        return { matched, duplicates, pendingNew, activeToWrite };
+      }, [reviewState, existingOnReviewDate]);
+
+      // 依分類分組的標準項目選單（給下拉選單用）
+      const groupedStandardMetrics = useMemo(() => {
+        const groups = {};
+        standardMetrics.forEach(m => {
+          const cat = m.category || '其他';
+          if (!groups[cat]) groups[cat] = [];
+          groups[cat].push(m);
+        });
+        return groups;
+      }, [standardMetrics]);
+
+      const filteredDictionary = useMemo(() => {
+        const q = dictSearch.trim().toLowerCase();
+        return standardMetrics.filter(m => {
+          if (dictCategory !== '全部' && m.category !== dictCategory) return false;
+          if (!q) return true;
+          return m.name.toLowerCase().includes(q)
+            || m.id.toLowerCase().includes(q)
+            || (m.aliases || []).some(a => a.toLowerCase().includes(q));
+        });
+      }, [standardMetrics, dictSearch, dictCategory]);
 
       return (
         <div className="min-h-screen text-slate-800 font-sans max-w-md mx-auto shadow-2xl relative overflow-hidden bg-gradient-to-b from-slate-50 to-slate-100">
-          <header className="bg-white/80 backdrop-blur-xl px-6 py-5 sticky top-0 z-20 border-b border-slate-200/50">
-            <div className="flex items-center gap-3">
-              <div className="bg-gradient-to-tr from-blue-600 to-blue-400 p-2.5 rounded-2xl text-white shadow-lg shadow-blue-500/20">
-                <Icon name="health_and_safety" size={24} />
+          <header className="bg-white/85 backdrop-blur-xl px-6 py-4 sticky top-0 z-20 border-b border-slate-200/60">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="bg-gradient-to-tr from-blue-600 to-blue-400 p-2.5 rounded-2xl text-white shadow-lg shadow-blue-500/20">
+                  <Icon name="health_and_safety" size={22} />
+                </div>
+                <div>
+                  <h1 className="text-lg font-extrabold text-slate-800 tracking-tight leading-tight">家庭健康數據庫</h1>
+                  <p className="text-[11px] font-bold text-slate-400">
+                    標準字典 {standardMetrics.length} 項 · 自動去重合併
+                  </p>
+                </div>
               </div>
-              <h1 className="text-xl font-extrabold text-slate-800 tracking-tight">家庭健康數據庫</h1>
+              {backendSchemaVersion >= 2 ? (
+                <span className="text-[10px] font-extrabold bg-emerald-50 text-emerald-600 border border-emerald-200/70 px-2.5 py-1 rounded-full">雲端 v2</span>
+              ) : (
+                <span className="text-[10px] font-extrabold bg-amber-50 text-amber-600 border border-amber-200/70 px-2.5 py-1 rounded-full" title="建議將 Code.gs 部署至 Apps Script 以啟用雲端三表同步">本機字典</span>
+              )}
             </div>
           </header>
 
-          <main className="p-6 pb-32">
-            {activeTab === 'dashboard' ? (
-              <div className="animate-in fade-in slide-in-from-bottom-4 duration-500">
-                <div className="flex gap-3 mb-8 overflow-x-auto pb-4 pt-1 px-1 scrollbar-hide">
+          <main className="p-5 pb-32">
+            {/* ===================== TAB 1: 健康趨勢 ===================== */}
+            {activeTab === 'dashboard' && (
+              <div>
+                <div className="flex gap-2.5 mb-6 overflow-x-auto pb-2 pt-1 px-1 scrollbar-hide">
                   {Object.keys(familyData).map(member => (
-                    <button key={member} onClick={() => setSelectedMember(member)} className={`shrink-0 flex items-center gap-2 px-5 py-2.5 rounded-2xl text-sm transition-all ${selectedMember === member ? 'bg-slate-800 text-white font-bold shadow-lg shadow-slate-800/20' : 'bg-white text-slate-500 font-medium border border-slate-200 hover:bg-slate-50 hover:text-slate-700'}`}>
+                    <button
+                      key={member}
+                      onClick={() => { setSelectedMember(member); setTrendCategory('全部'); }}
+                      className={`shrink-0 flex items-center gap-2 px-4 py-2.5 rounded-2xl text-sm transition-all ${
+                        selectedMember === member
+                          ? 'bg-slate-800 text-white font-bold shadow-lg shadow-slate-800/20'
+                          : 'bg-white text-slate-500 font-medium border border-slate-200 hover:bg-slate-50'
+                      }`}
+                    >
                       <Icon name="person" size={18} className={selectedMember === member ? 'text-blue-400' : ''} />{member}
                     </button>
                   ))}
-                  <div className="w-6 shrink-0"></div>
                 </div>
-                
+
                 {isLoadingData ? (
                   <div className="flex flex-col items-center justify-center py-24 text-slate-400">
                     <Icon name="autorenew" className="animate-spin text-blue-500 mb-4" size={44} />
@@ -287,103 +1273,489 @@
                   </div>
                 ) : (
                   <>
-                    <SmartRecommendations data={familyData[selectedMember]} />
-                    <div className="space-y-4">
-                      <h2 className="text-lg font-extrabold text-slate-800 mb-2 pl-1">{selectedMember} 的健康趨勢</h2>
-                      <LineChart data={familyData[selectedMember]} dataKey="體重" title={<><Icon name="monitor_weight" size={20} className="text-emerald-500"/> 體重變化</>} color="#10b981" unit="kg" />
-                      <LineChart data={familyData[selectedMember]} dataKey="尿液比重" title={<><Icon name="water_drop" size={20} className="text-amber-500"/> 尿液比重</>} color="#f59e0b" unit="比重" />
+                    <SmartRecommendations data={familyData[selectedMember]} metricMap={metricMap} aliasMap={aliasMap} />
+
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between pl-1">
+                        <h2 className="text-lg font-extrabold text-slate-800">{selectedMember} 的健康趨勢</h2>
+                        <span className="text-xs font-bold text-slate-400">{memberTrendSeries.length} 項數值指標</span>
+                      </div>
+
+                      {availableTrendCategories.length > 2 && (
+                        <div className="flex gap-2 overflow-x-auto pb-2 scrollbar-hide">
+                          {availableTrendCategories.map(cat => (
+                            <button
+                              key={cat}
+                              onClick={() => setTrendCategory(cat)}
+                              className={`shrink-0 px-3.5 py-1.5 rounded-full text-xs font-bold transition-all ${
+                                trendCategory === cat
+                                  ? 'bg-blue-600 text-white shadow-sm'
+                                  : 'bg-white text-slate-500 border border-slate-200 hover:bg-slate-50'
+                              }`}
+                            >
+                              {cat}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+
+                      {filteredTrendSeries.length > 0 ? (
+                        filteredTrendSeries.map(series => (
+                          <LineChart key={series.id} pointsData={series.points} metric={series.metric} color={series.color} />
+                        ))
+                      ) : (
+                        <div className="bg-white p-8 rounded-3xl border border-dashed border-slate-200 text-center">
+                          <div className="bg-blue-50 text-blue-500 w-14 h-14 rounded-2xl flex items-center justify-center mx-auto mb-3">
+                            <Icon name="monitoring" size={28} />
+                          </div>
+                          <p className="font-extrabold text-slate-700 text-sm mb-1">尚未有 {selectedMember} 的數值紀錄</p>
+                          <p className="text-xs text-slate-400 mb-4">拍照上傳報告後，系統會自動標準化項目並繪製趨勢線</p>
+                          <button
+                            onClick={() => setActiveTab('upload')}
+                            className="bg-blue-600 text-white text-xs font-extrabold px-5 py-2.5 rounded-xl shadow-sm hover:bg-blue-700 transition-colors"
+                          >
+                            立即新增第一筆報告
+                          </button>
+                        </div>
+                      )}
                     </div>
-                    <HistoryList data={familyData[selectedMember]} />
+
+                    <HistoryList data={familyData[selectedMember]} metricMap={metricMap} aliasMap={aliasMap} />
                   </>
                 )}
               </div>
-            ) : (
-              <div className="animate-in fade-in slide-in-from-right-4 duration-500">
-                <h2 className="text-xl font-extrabold text-slate-800 mb-5">新增體檢報告</h2>
-                <div className="bg-white p-6 rounded-3xl shadow-[0_8px_30px_rgb(0,0,0,0.04)] border border-slate-100 mb-6">
-                  <label className="block text-sm font-bold text-slate-600 mb-3">選擇要新增資料的家人</label>
+            )}
+
+            {/* ===================== TAB 2: 新增報告與去重歸併 ===================== */}
+            {activeTab === 'upload' && (
+              <div>
+                <div className="flex items-center justify-between mb-4">
+                  <h2 className="text-xl font-extrabold text-slate-800">新增體檢報告</h2>
+                  {!reviewState && (
+                    <button
+                      onClick={runDemoDeduplication}
+                      className="text-xs font-extrabold bg-indigo-50 text-indigo-600 hover:bg-indigo-100 px-3 py-2 rounded-xl flex items-center gap-1 transition-colors"
+                    >
+                      <Icon name="science" size={16} /> 模擬去重測試
+                    </button>
+                  )}
+                </div>
+
+                <div className="bg-white p-5 rounded-3xl shadow-[0_8px_30px_rgb(0,0,0,0.04)] border border-slate-100 mb-5">
+                  <label className="block text-xs font-extrabold text-slate-500 mb-2">選擇家人</label>
                   <div className="relative">
-                    <select value={selectedMember} onChange={(e) => setSelectedMember(e.target.value)} className="w-full bg-slate-50 border border-slate-200 text-slate-800 font-bold rounded-2xl px-5 py-4 appearance-none outline-none focus:ring-2 focus:ring-blue-500/50 transition-all">
-                      <option value="老爸">老爸</option><option value="老媽">老媽</option><option value="尼上">尼上</option><option value="Bigi">Bigi</option>
+                    <select
+                      value={selectedMember}
+                      onChange={(e) => setSelectedMember(e.target.value)}
+                      className="w-full bg-slate-50 border border-slate-200 text-slate-800 font-bold rounded-2xl px-4 py-3.5 appearance-none outline-none focus:ring-2 focus:ring-blue-500/40"
+                    >
+                      {Object.keys(familyData).map(m => <option key={m} value={m}>{m}</option>)}
                     </select>
-                    <Icon name="expand_more" size={24} className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                    <Icon name="expand_more" size={22} className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
                   </div>
                 </div>
-                
-                {selectedImages.length === 0 ? (
-                  <div className="grid grid-cols-2 gap-4">
-                    <div onClick={() => cameraInputRef.current?.click()} className="bg-blue-50/50 border-2 border-dashed border-blue-200 rounded-[2rem] p-6 flex flex-col items-center justify-center cursor-pointer hover:bg-blue-50 transition-colors group">
-                      <div className="bg-white p-4 rounded-2xl shadow-sm mb-3 text-blue-500 group-hover:scale-110 transition-transform"><Icon name="photo_camera" size={32} /></div>
-                      <h3 className="font-extrabold text-blue-900 mb-1 text-[15px]">相機拍照</h3>
-                      <p className="text-[11px] font-medium text-blue-600/60 text-center">直接拍攝報告</p>
-                      <input type="file" accept="image/*" capture="environment" ref={cameraInputRef} onChange={handleImagesChange} className="hidden" />
+
+                {selectedImages.length === 0 && !reviewState ? (
+                  <div className="space-y-4">
+                    <div className="grid grid-cols-2 gap-4">
+                      <div onClick={() => cameraInputRef.current?.click()} className="bg-blue-50/50 border-2 border-dashed border-blue-200 rounded-[2rem] p-6 flex flex-col items-center justify-center cursor-pointer hover:bg-blue-50 transition-colors group">
+                        <div className="bg-white p-4 rounded-2xl shadow-sm mb-3 text-blue-500 group-hover:scale-110 transition-transform"><Icon name="photo_camera" size={32} /></div>
+                        <h3 className="font-extrabold text-blue-900 mb-1 text-[15px]">相機拍照</h3>
+                        <p className="text-[11px] font-medium text-blue-600/60 text-center">直接拍攝報告</p>
+                        <input type="file" accept="image/*" capture="environment" ref={cameraInputRef} onChange={handleImagesChange} className="hidden" />
+                      </div>
+                      <div onClick={() => galleryInputRef.current?.click()} className="bg-blue-50/50 border-2 border-dashed border-blue-200 rounded-[2rem] p-6 flex flex-col items-center justify-center cursor-pointer hover:bg-blue-50 transition-colors group">
+                        <div className="bg-white p-4 rounded-2xl shadow-sm mb-3 text-blue-500 group-hover:scale-110 transition-transform"><Icon name="photo_library" size={32} /></div>
+                        <h3 className="font-extrabold text-blue-900 mb-1 text-[15px]">相簿選取</h3>
+                        <p className="text-[11px] font-medium text-blue-600/60 text-center">可多選多頁上傳</p>
+                        <input type="file" accept="image/*" multiple ref={galleryInputRef} onChange={handleImagesChange} className="hidden" />
+                      </div>
                     </div>
-                    <div onClick={() => galleryInputRef.current?.click()} className="bg-blue-50/50 border-2 border-dashed border-blue-200 rounded-[2rem] p-6 flex flex-col items-center justify-center cursor-pointer hover:bg-blue-50 transition-colors group">
-                      <div className="bg-white p-4 rounded-2xl shadow-sm mb-3 text-blue-500 group-hover:scale-110 transition-transform"><Icon name="photo_library" size={32} /></div>
-                      <h3 className="font-extrabold text-blue-900 mb-1 text-[15px]">相簿選取</h3>
-                      <p className="text-[11px] font-medium text-blue-600/60 text-center">可多選上傳</p>
-                      <input type="file" accept="image/*" multiple ref={galleryInputRef} onChange={handleImagesChange} className="hidden" />
+
+                    <div className="bg-white p-4 rounded-2xl border border-slate-100 text-xs text-slate-500 space-y-1.5">
+                      <div className="font-extrabold text-slate-700 flex items-center gap-1.5">
+                        <Icon name="verified_user" size={16} className="text-emerald-500" /> 三層自動去重保護已開啟
+                      </div>
+                      <p>• 同義項目自動對應標準名稱（如「AC Sugar」/「飯前血糖」→「空腹血糖」）</p>
+                      <p>• 多頁照片重複拍到同一指標會自動合併去重</p>
+                      <p>• 同日期補拍會比對舊紀錄，支援「覆蓋更新」或「略過」</p>
                     </div>
                   </div>
                 ) : (
-                  <div className="space-y-6 pb-6">
-                    <div className="bg-white p-4 rounded-3xl border border-slate-100 shadow-[0_8px_30px_rgb(0,0,0,0.04)] relative">
-                      <div className="flex gap-3 overflow-x-auto pb-2 scrollbar-hide px-1">
-                        {selectedImages.map((img, idx) => (
-                          <img key={idx} src={img} alt={`Preview ${idx}`} className="h-36 w-auto object-cover rounded-2xl border border-slate-200 shrink-0 shadow-sm" />
-                        ))}
-                      </div>
-                      <div className="flex justify-between items-center mt-3 px-2">
-                        <span className="text-xs text-slate-500 font-bold bg-slate-50 px-3 py-1.5 rounded-lg">已選擇 {selectedImages.length} 張</span>
-                        <div className="flex gap-2">
-                          <button onClick={() => galleryInputRef.current?.click()} className="text-xs font-bold bg-blue-100 hover:bg-blue-200 text-blue-700 px-4 py-2 rounded-xl transition-colors flex items-center gap-1">
-                            <Icon name="add" size={16} />加照片
-                          </button>
-                          <button onClick={() => { setSelectedImages([]); setParsedData(null); setRetryMessage(''); }} className="text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-600 px-4 py-2 rounded-xl transition-colors">
-                            清空
-                          </button>
+                  <div className="space-y-5 pb-6">
+                    {/* 圖片預覽區（非模擬測試時顯示） */}
+                    {selectedImages.length > 0 && selectedImages[0] !== '__demo__' && (
+                      <div className="bg-white p-4 rounded-3xl border border-slate-100 shadow-[0_8px_30px_rgb(0,0,0,0.04)]">
+                        <div className="flex gap-3 overflow-x-auto pb-2 scrollbar-hide px-1">
+                          {selectedImages.map((img, idx) => (
+                            <img key={idx} src={img} alt={`Preview ${idx}`} className="h-32 w-auto object-cover rounded-2xl border border-slate-200 shrink-0 shadow-sm" />
+                          ))}
+                        </div>
+                        <div className="flex justify-between items-center mt-3 px-1">
+                          <span className="text-xs text-slate-500 font-bold bg-slate-50 px-3 py-1.5 rounded-lg">已選擇 {selectedImages.length} 張</span>
+                          <div className="flex gap-2">
+                            <button onClick={() => galleryInputRef.current?.click()} className="text-xs font-bold bg-blue-100 hover:bg-blue-200 text-blue-700 px-3.5 py-2 rounded-xl flex items-center gap-1">
+                              <Icon name="add" size={16} />加照片
+                            </button>
+                            <button onClick={() => { setSelectedImages([]); setReviewState(null); setUploadStatus(''); }} className="text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-600 px-3.5 py-2 rounded-xl">
+                              清空
+                            </button>
+                          </div>
                         </div>
                       </div>
-                    </div>
-                    {!parsedData ? (
-                      <button onClick={analyzeImage} disabled={isAnalyzing} className="w-full bg-slate-800 hover:bg-slate-900 disabled:bg-slate-400 text-white font-extrabold py-5 rounded-3xl flex flex-col items-center justify-center gap-1.5 transition-all shadow-lg shadow-slate-800/20">
-                        {isAnalyzing ? (
-                          <>
-                            <div className="flex items-center gap-2"><Icon name="autorenew" className="animate-spin" size={22} /> AI 全力辨識中...</div>
-                            {retryMessage && <div className="text-[11px] text-slate-300 font-medium tracking-wide">{retryMessage}</div>}
-                          </>
-                        ) : <div className="flex items-center gap-2"><Icon name="auto_awesome" size={22} className="text-amber-300" /> 開始 AI 解析 ({selectedImages.length} 頁)</div>}
+                    )}
+
+                    {!reviewState ? (
+                      <button
+                        onClick={analyzeImage}
+                        disabled={isAnalyzing}
+                        className="w-full bg-slate-800 hover:bg-slate-900 disabled:bg-slate-400 text-white font-extrabold py-5 rounded-3xl flex items-center justify-center gap-2 transition-all shadow-lg shadow-slate-800/20"
+                      >
+                        {isAnalyzing
+                          ? <><Icon name="autorenew" className="animate-spin" size={22} /> AI 辨識與標準化比對中...</>
+                          : <><Icon name="auto_awesome" size={22} className="text-amber-300" /> 開始 AI 解析 ({selectedImages.length} 頁)</>}
                       </button>
                     ) : (
                       <div className="bg-white rounded-3xl shadow-[0_8px_30px_rgb(0,0,0,0.04)] border border-slate-100 overflow-hidden">
-                        <div className="bg-emerald-50 px-6 py-4 border-b border-emerald-100 flex items-center gap-2 text-emerald-700 font-extrabold"><Icon name="task_alt" size={22} /> 辨識完成，請確認數據</div>
-                        <div className="p-6 space-y-5">
-                          <div className="bg-blue-50/50 p-5 rounded-2xl space-y-4 mb-2 border border-blue-100/50">
-                            <div className="flex justify-between items-center border-b border-blue-100/60 pb-3">
-                              <span className="text-blue-900 text-sm font-extrabold">檢查日期</span>
-                              <input type="date" className="text-right font-bold text-slate-700 bg-transparent border-b-2 border-dashed border-slate-300 focus:border-blue-500 outline-none w-36 py-1" value={parsedData.date || ''} onChange={(e) => setParsedData({...parsedData, date: e.target.value})} />
+                        {/* 頂部狀態列 */}
+                        <div className="bg-slate-800 px-5 py-4 text-white flex items-center justify-between">
+                          <div className="flex items-center gap-2 font-extrabold text-sm">
+                            <Icon name="fact_check" size={20} className="text-emerald-400" /> 去重與標準化確認
+                          </div>
+                          <button
+                            onClick={() => { setSelectedImages([]); setReviewState(null); setUploadStatus(''); }}
+                            className="text-xs font-bold text-slate-300 hover:text-white bg-white/10 px-2.5 py-1 rounded-lg"
+                          >
+                            重新開始
+                          </button>
+                        </div>
+
+                        <div className="p-5 space-y-4">
+                          {reviewState.isDemo && (
+                            <div className="bg-indigo-50 border border-indigo-200/80 text-indigo-700 text-xs font-bold px-3.5 py-2.5 rounded-2xl flex items-center gap-2">
+                              <Icon name="science" size={18} className="shrink-0" />
+                              <span>模擬測試模式：確認寫入只會更新畫面預覽，不會污染您的真實 Google 試算表。</span>
+                            </div>
+                          )}
+
+                          {/* 日期與醫院 */}
+                          <div className="bg-blue-50/60 p-4 rounded-2xl space-y-3 border border-blue-100/70">
+                            <div className="flex justify-between items-center border-b border-blue-100/70 pb-2.5">
+                              <span className="text-blue-900 text-xs font-extrabold">檢查日期 (去重主鍵)</span>
+                              <input
+                                type="date"
+                                className="text-right text-sm font-bold text-slate-800 bg-transparent border-b-2 border-dashed border-blue-300 focus:border-blue-600 outline-none w-36 py-0.5"
+                                value={reviewState.date || ''}
+                                onChange={(e) => handleReviewDateChange(e.target.value)}
+                              />
                             </div>
                             <div className="flex justify-between items-center">
-                              <span className="text-blue-900 text-sm font-extrabold">醫院名稱</span>
-                              <input type="text" className="text-right font-bold text-slate-700 bg-transparent border-b-2 border-dashed border-slate-300 focus:border-blue-500 outline-none w-36 py-1" value={parsedData.hospital || ''} onChange={(e) => setParsedData({...parsedData, hospital: e.target.value})} />
+                              <span className="text-blue-900 text-xs font-extrabold">醫院 / 診所</span>
+                              <input
+                                type="text"
+                                placeholder="例如：台大醫院"
+                                className="text-right text-sm font-bold text-slate-800 bg-transparent border-b-2 border-dashed border-blue-300 focus:border-blue-600 outline-none w-44 py-0.5"
+                                value={reviewState.hospital || ''}
+                                onChange={(e) => setReviewState({ ...reviewState, hospital: e.target.value })}
+                              />
                             </div>
                           </div>
-                          <h4 className="font-extrabold text-slate-800 text-sm pt-2">檢驗數值/結果</h4>
-                          {Object.entries(parsedData.metrics || {}).map(([key, value]) => (
-                            <div key={key} className="flex justify-between items-center border-b border-slate-100 pb-3">
-                              <span className="text-slate-600 text-sm font-bold">{key}</span>
-                              <input type="text" className="text-right font-bold text-slate-800 bg-transparent border-b-2 border-dashed border-slate-200 focus:border-blue-500 outline-none w-32 py-1" value={value || ''} onChange={(e) => handleMetricChange(key, e.target.value)} />
+
+                          {/* 三層去重摘要徽章 */}
+                          <div className="flex flex-wrap gap-2 text-[11px] font-extrabold">
+                            <span className="bg-emerald-50 text-emerald-700 border border-emerald-200/70 px-2.5 py-1 rounded-full">
+                              🟢 已對應 {reviewStats.matched} 項
+                            </span>
+                            {reviewStats.duplicates > 0 && (
+                              <span className="bg-amber-50 text-amber-700 border border-amber-200/70 px-2.5 py-1 rounded-full">
+                                🟡 同日重複 {reviewStats.duplicates} 項
+                              </span>
+                            )}
+                            {reviewStats.pendingNew > 0 && (
+                              <span className="bg-blue-50 text-blue-700 border border-blue-200/70 px-2.5 py-1 rounded-full">
+                                🔵 待歸併 {reviewStats.pendingNew} 項
+                              </span>
+                            )}
+                            {reviewState.batchDedupCount > 0 && (
+                              <span className="bg-purple-50 text-purple-700 border border-purple-200/70 px-2.5 py-1 rounded-full">
+                                ✨ 已自動去重同批重複 {reviewState.batchDedupCount} 筆
+                              </span>
+                            )}
+                          </div>
+
+                          {/* 逐項審查卡片 */}
+                          <div className="space-y-3">
+                            {reviewState.items.map(item => {
+                              const std = item.metricId ? metricMap[item.metricId] : null;
+                              const existingVal = item.metricId && existingOnReviewDate[item.metricId] !== undefined
+                                ? existingOnReviewDate[item.metricId]
+                                : null;
+                              const isSameVal = existingVal !== null && String(existingVal) === String(item.value);
+                              const candidates = !std ? suggestCandidates(item.rawName, standardMetrics) : [];
+                              const valStatus = std ? checkValueStatus(item.value, std) : 'normal';
+
+                              // 卡片邊框色：藍=待歸併新項目，黃=同日已有紀錄，綠=已對應標準項目
+                              const cardStyle = item.skip
+                                ? 'bg-slate-50 border-slate-200 opacity-60'
+                                : !std && item.mode === 'merge'
+                                  ? 'bg-blue-50/40 border-blue-200'
+                                  : existingVal !== null
+                                    ? 'bg-amber-50/40 border-amber-200'
+                                    : 'bg-white border-slate-200/80';
+
+                              return (
+                                <div key={item.uid} className={`p-3.5 rounded-2xl border transition-all ${cardStyle}`}>
+                                  {/* 第一行：名稱 + 數值 + 刪除 */}
+                                  <div className="flex items-start justify-between gap-2">
+                                    <div className="min-w-0 flex-1">
+                                      <div className="flex items-center gap-1.5 flex-wrap">
+                                        {std ? (
+                                          <>
+                                            <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0"></span>
+                                            <span className="font-extrabold text-sm text-slate-800">{std.name}</span>
+                                            <span className="text-[10px] font-bold text-slate-400 bg-slate-100 px-1.5 py-0.5 rounded">{std.category}</span>
+                                          </>
+                                        ) : item.mode === 'create_new' ? (
+                                          <>
+                                            <span className="w-2 h-2 rounded-full bg-indigo-500 shrink-0"></span>
+                                            <span className="font-extrabold text-sm text-indigo-800">新標準項目</span>
+                                          </>
+                                        ) : (
+                                          <>
+                                            <span className="w-2 h-2 rounded-full bg-blue-500 shrink-0"></span>
+                                            <span className="font-extrabold text-sm text-blue-900">未收錄：{item.rawName}</span>
+                                          </>
+                                        )}
+                                      </div>
+
+                                      {/* 原始報告文字標記（讓使用者清楚看見怎麼被轉換的） */}
+                                      {std && (item.rawName !== std.name || (item.mergedRawNames && item.mergedRawNames.length > 1)) && (
+                                        <div className="text-[11px] text-slate-500 mt-1 flex items-center gap-1 flex-wrap">
+                                          <span>報告原文：</span>
+                                          {(item.mergedRawNames || [item.rawName]).map((rn, i) => (
+                                            <span key={i} className="bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded font-medium">{rn}</span>
+                                          ))}
+                                        </div>
+                                      )}
+                                    </div>
+
+                                    {/* 數值輸入 + 單位 + 刪除 */}
+                                    <div className="flex items-center gap-1.5 shrink-0">
+                                      <input
+                                        type="text"
+                                        className={`w-20 text-right font-extrabold text-sm bg-white border rounded-xl px-2 py-1.5 outline-none focus:ring-2 focus:ring-blue-500/40 ${
+                                          valStatus !== 'normal' ? 'text-rose-600 border-rose-200' : 'text-slate-800 border-slate-200'
+                                        }`}
+                                        value={item.value}
+                                        onChange={(e) => {
+                                          const v = e.target.value;
+                                          const num = Number(v);
+                                          updateReviewItem(item.uid, { value: v === '' ? '' : (isNaN(num) ? v : num) });
+                                        }}
+                                      />
+                                      {(item.unit || std?.unit) && (
+                                        <span className="text-[10px] font-bold text-slate-400 w-10 truncate">{item.unit || std?.unit}</span>
+                                      )}
+                                      <button
+                                        onClick={() => removeReviewItem(item.uid)}
+                                        className="text-slate-300 hover:text-rose-500 p-1"
+                                        title="刪除此項"
+                                      >
+                                        <Icon name="close" size={18} />
+                                      </button>
+                                    </div>
+                                  </div>
+
+                                  {/* 同日重複 / 衝突處理條 */}
+                                  {existingVal !== null && (
+                                    <div className="mt-2.5 pt-2.5 border-t border-amber-200/70 flex items-center justify-between gap-2 text-xs">
+                                      <div className="text-amber-800 font-bold">
+                                        {isSameVal
+                                          ? `🟡 同日已有相同紀錄 (${existingVal})`
+                                          : `🟡 同日已有舊值 ${existingVal} → 新值 ${item.value}`}
+                                      </div>
+                                      <button
+                                        onClick={() => updateReviewItem(item.uid, { skip: !item.skip })}
+                                        className={`px-2.5 py-1 rounded-lg font-extrabold text-[11px] shrink-0 transition-colors ${
+                                          item.skip
+                                            ? 'bg-slate-200 text-slate-600'
+                                            : 'bg-amber-500 text-white'
+                                        }`}
+                                      >
+                                        {item.skip ? '已略過 (點此覆蓋)' : '將覆蓋更新'}
+                                      </button>
+                                    </div>
+                                  )}
+
+                                  {/* 已對應項目：提供「改對應」微調按鈕 */}
+                                  {std && !item.editingMap && (
+                                    <div className="mt-2 flex justify-end">
+                                      <button
+                                        onClick={() => updateReviewItem(item.uid, { editingMap: true })}
+                                        className="text-[11px] font-bold text-slate-400 hover:text-blue-600 flex items-center gap-0.5"
+                                      >
+                                        <Icon name="swap_horiz" size={14} /> 更改對應項目
+                                      </button>
+                                    </div>
+                                  )}
+
+                                  {/* 未知項目歸併區 / 改對應選單 */}
+                                  {(!std || item.editingMap) && (
+                                    <div className="mt-3 pt-3 border-t border-blue-200/60 space-y-2.5">
+                                      <div className="flex gap-1.5">
+                                        <button
+                                          onClick={() => updateReviewItem(item.uid, { mode: 'merge' })}
+                                          className={`flex-1 py-1.5 rounded-xl text-[11px] font-extrabold transition-colors ${
+                                            item.mode === 'merge' ? 'bg-blue-600 text-white' : 'bg-white text-slate-500 border border-slate-200'
+                                          }`}
+                                        >
+                                          歸併到現有項目（記住別名）
+                                        </button>
+                                        <button
+                                          onClick={() => updateReviewItem(item.uid, { mode: 'create_new', metricId: null, editingMap: false })}
+                                          className={`flex-1 py-1.5 rounded-xl text-[11px] font-extrabold transition-colors ${
+                                            item.mode === 'create_new' ? 'bg-indigo-600 text-white' : 'bg-white text-slate-500 border border-slate-200'
+                                          }`}
+                                        >
+                                          建立為新標準項目
+                                        </button>
+                                      </div>
+
+                                      {item.mode === 'merge' ? (
+                                        <div className="space-y-2">
+                                          {candidates.length > 0 && (
+                                            <div className="flex flex-wrap gap-1.5 items-center">
+                                              <span className="text-[10px] font-bold text-blue-600">猜你想對應：</span>
+                                              {candidates.map(c => (
+                                                <button
+                                                  key={c.id}
+                                                  onClick={() => updateReviewItem(item.uid, { metricId: c.id, unit: item.unit || c.unit, mode: 'matched', editingMap: false })}
+                                                  className="text-[11px] font-extrabold bg-white border border-blue-200 text-blue-700 hover:bg-blue-600 hover:text-white px-2.5 py-1 rounded-full transition-colors"
+                                                >
+                                                  {c.name}
+                                                </button>
+                                              ))}
+                                            </div>
+                                          )}
+                                          <select
+                                            value={item.metricId || ''}
+                                            onChange={(e) => {
+                                              const chosenId = e.target.value;
+                                              if (!chosenId) return;
+                                              const chosen = metricMap[chosenId];
+                                              updateReviewItem(item.uid, {
+                                                metricId: chosenId,
+                                                unit: item.unit || chosen?.unit || '',
+                                                mode: 'matched',
+                                                editingMap: false
+                                              });
+                                            }}
+                                            className="w-full text-xs font-bold bg-white border border-blue-200 rounded-xl px-3 py-2.5 text-slate-700 outline-none focus:ring-2 focus:ring-blue-500/40"
+                                          >
+                                            <option value="">-- 請選擇要歸併到的標準項目 --</option>
+                                            {Object.entries(groupedStandardMetrics).map(([cat, list]) => (
+                                              <optgroup key={cat} label={cat}>
+                                                {list.map(m => (
+                                                  <option key={m.id} value={m.id}>{m.name}{m.unit ? ` (${m.unit})` : ''}</option>
+                                                ))}
+                                              </optgroup>
+                                            ))}
+                                          </select>
+                                          <div className="text-[10px] text-blue-600/80 font-medium">
+                                            ✨ 選擇後系統會自動把「{item.rawName}」寫入別名表，以後拍照自動辨識免重選！
+                                          </div>
+                                        </div>
+                                      ) : (
+                                        <div className="grid grid-cols-2 gap-2">
+                                          <input
+                                            type="text"
+                                            placeholder="標準項目名稱"
+                                            value={item.customName}
+                                            onChange={(e) => updateReviewItem(item.uid, { customName: e.target.value })}
+                                            className="col-span-2 text-xs font-bold bg-white border border-indigo-200 rounded-xl px-3 py-2 outline-none"
+                                          />
+                                          <select
+                                            value={item.customCategory}
+                                            onChange={(e) => updateReviewItem(item.uid, { customCategory: e.target.value })}
+                                            className="text-xs font-bold bg-white border border-indigo-200 rounded-xl px-2.5 py-2 outline-none"
+                                          >
+                                            {CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
+                                          </select>
+                                          <input
+                                            type="text"
+                                            placeholder="單位 (例: mg/dL)"
+                                            value={item.unit}
+                                            onChange={(e) => updateReviewItem(item.uid, { unit: e.target.value })}
+                                            className="text-xs font-bold bg-white border border-indigo-200 rounded-xl px-3 py-2 outline-none"
+                                          />
+                                        </div>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+
+                          {/* 標準化手動補登列（用選單選標準項目，避免亂打新字） */}
+                          <div className="pt-3 border-t border-slate-100 space-y-2">
+                            <div className="text-xs font-extrabold text-slate-600">手動補登標準項目</div>
+                            <div className="flex gap-2">
+                              <select
+                                value={manualMetricId}
+                                onChange={(e) => setManualMetricId(e.target.value)}
+                                className="flex-1 text-xs font-bold text-slate-700 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 outline-none"
+                              >
+                                {Object.entries(groupedStandardMetrics).map(([cat, list]) => (
+                                  <optgroup key={cat} label={cat}>
+                                    {list.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
+                                  </optgroup>
+                                ))}
+                                <option value="__new__">＋ 其他（手動輸入新項目）</option>
+                              </select>
+                              <input
+                                type="text"
+                                placeholder="數值"
+                                className="w-20 text-xs font-bold text-slate-700 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 outline-none"
+                                value={manualValue}
+                                onChange={e => setManualValue(e.target.value)}
+                              />
+                              <button
+                                onClick={handleAddManualItem}
+                                className="bg-blue-100 text-blue-600 px-3 rounded-xl hover:bg-blue-200 transition-colors"
+                              >
+                                <Icon name="add" size={20} />
+                              </button>
                             </div>
-                          ))}
-                          <div className="flex gap-3 items-center pt-4">
-                            <input type="text" placeholder="新項目名稱" className="flex-1 text-sm font-bold text-slate-700 bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 outline-none focus:ring-2 focus:ring-blue-500/50" value={newMetricName} onChange={e => setNewMetricName(e.target.value)} />
-                            <input type="text" placeholder="數值" className="w-24 text-sm font-bold text-slate-700 bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 outline-none focus:ring-2 focus:ring-blue-500/50" value={newMetricValue} onChange={e => setNewMetricValue(e.target.value)} />
-                            <button onClick={() => { if(newMetricName) { handleMetricChange(newMetricName, newMetricValue); setNewMetricName(''); setNewMetricValue(''); } }} className="bg-blue-100 text-blue-600 p-3 rounded-xl hover:bg-blue-200 transition-colors shadow-sm"><Icon name="add" size={22} className="font-bold" /></button>
+                            {manualMetricId === '__new__' && (
+                              <input
+                                type="text"
+                                placeholder="輸入新項目名稱"
+                                className="w-full text-xs font-bold text-slate-700 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 outline-none"
+                                value={manualCustomName}
+                                onChange={e => setManualCustomName(e.target.value)}
+                              />
+                            )}
                           </div>
                         </div>
-                        <div className="p-6 pt-2">
-                          <button onClick={saveToGoogleSheets} disabled={uploadStatus === 'uploading'} className={`w-full font-extrabold py-4 rounded-2xl flex items-center justify-center gap-2 transition-all shadow-lg ${uploadStatus === 'success' ? 'bg-emerald-500 text-white shadow-emerald-500/30' : uploadStatus === 'error' ? 'bg-rose-500 text-white shadow-rose-500/30' : 'bg-blue-600 text-white hover:bg-blue-700 shadow-blue-500/30'}`}>
-                            {uploadStatus === 'uploading' ? <><Icon name="autorenew" className="animate-spin" size={22} /> 寫入雲端中...</> : uploadStatus === 'success' ? <><Icon name="task_alt" size={22} /> 儲存成功！</> : uploadStatus === 'error' ? <><Icon name="error" size={22} /> 儲存失敗，請重試</> : <><Icon name="cloud_upload" size={22} /> 確認寫入 Google 表單</>}
+
+                        {/* 底部儲存按鈕 */}
+                        <div className="p-5 pt-2">
+                          <button
+                            onClick={saveToGoogleSheets}
+                            disabled={uploadStatus === 'uploading'}
+                            className={`w-full font-extrabold py-4 rounded-2xl flex items-center justify-center gap-2 transition-all shadow-lg ${
+                              uploadStatus === 'success'
+                                ? 'bg-emerald-500 text-white shadow-emerald-500/30'
+                                : uploadStatus === 'error'
+                                  ? 'bg-rose-500 text-white shadow-rose-500/30'
+                                  : 'bg-blue-600 text-white hover:bg-blue-700 shadow-blue-500/30'
+                            }`}
+                          >
+                            {uploadStatus === 'uploading' && <><Icon name="autorenew" className="animate-spin" size={20} /> 去重合併寫入中...</>}
+                            {uploadStatus === 'success' && <><Icon name="task_alt" size={20} /> {saveSummary || '儲存成功！'}</>}
+                            {uploadStatus === 'error' && <><Icon name="error" size={20} /> 寫入失敗，請檢查 Apps Script</>}
+                            {!uploadStatus && <><Icon name="cloud_upload" size={20} /> 確認寫入並合併 ({reviewStats.activeToWrite} 項)</>}
                           </button>
                         </div>
                       </div>
@@ -392,25 +1764,206 @@
                 )}
               </div>
             )}
+
+            {/* ===================== TAB 3: 標準項目字典與別名管理 ===================== */}
+            {activeTab === 'dictionary' && (
+              <div className="space-y-4">
+                <div>
+                  <h2 className="text-xl font-extrabold text-slate-800">標準項目字典</h2>
+                  <p className="text-xs text-slate-500 mt-1">所有醫院的不同寫法（別名）都會自動歸併到這裡的唯一標準項目。</p>
+                </div>
+
+                {pendingLegacyCount > 0 && (
+                  <div className="bg-amber-50 border border-amber-200 p-4 rounded-2xl flex items-center justify-between gap-3">
+                    <div className="text-xs text-amber-900 font-bold">
+                      發現 <span className="font-extrabold text-amber-700">{pendingLegacyCount}</span> 個從舊表遷移過來的「待整理項目」，點「合併」即可一鍵併入標準指標並永久記住別名！
+                    </div>
+                    <button
+                      onClick={() => setDictCategory('待整理(舊資料)')}
+                      className="shrink-0 text-xs font-extrabold bg-amber-500 text-white px-3 py-1.5 rounded-xl"
+                    >
+                      立即整理
+                    </button>
+                  </div>
+                )}
+
+                <div className="bg-white p-3.5 rounded-2xl border border-slate-200/80 flex items-center gap-2 shadow-sm">
+                  <Icon name="search" size={20} className="text-slate-400" />
+                  <input
+                    type="text"
+                    placeholder="搜尋中文、英文縮寫或別名 (例: ALT, AC Sugar)..."
+                    className="w-full text-sm font-bold text-slate-700 bg-transparent outline-none"
+                    value={dictSearch}
+                    onChange={(e) => setDictSearch(e.target.value)}
+                  />
+                </div>
+
+                <div className="flex gap-2 overflow-x-auto pb-1 scrollbar-hide">
+                  {['全部', ...CATEGORIES].map(cat => (
+                    <button
+                      key={cat}
+                      onClick={() => setDictCategory(cat)}
+                      className={`shrink-0 px-3.5 py-1.5 rounded-full text-xs font-bold transition-all ${
+                        dictCategory === cat
+                          ? 'bg-slate-800 text-white'
+                          : cat === '待整理(舊資料)' && pendingLegacyCount > 0
+                            ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                            : 'bg-white text-slate-500 border border-slate-200'
+                      }`}
+                    >
+                      {cat}{cat === '待整理(舊資料)' && pendingLegacyCount > 0 ? ` (${pendingLegacyCount})` : ''}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="space-y-3">
+                  {filteredDictionary.map(m => {
+                    const isCustomOrLegacy = m.id.startsWith('custom_') || m.category === '待整理(舊資料)';
+                    const mergeSuggestions = mergingMetricId === m.id ? suggestCandidates(m.name, standardMetrics.filter(x => x.id !== m.id && !x.id.startsWith('custom_'))) : [];
+                    return (
+                      <div key={m.id} className={`bg-white p-4 rounded-2xl border shadow-[0_4px_16px_rgb(0,0,0,0.03)] ${isCustomOrLegacy ? 'border-amber-200' : 'border-slate-100'}`}>
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <div className="font-extrabold text-slate-800 text-sm flex items-center gap-2 flex-wrap">
+                              {m.name}
+                              <span className="text-[10px] font-mono text-slate-400 bg-slate-50 px-1.5 py-0.5 rounded">{m.id}</span>
+                            </div>
+                            <div className="text-[11px] text-slate-400 mt-1 flex items-center gap-2 flex-wrap">
+                              <span className={`font-bold ${isCustomOrLegacy ? 'text-amber-600' : 'text-blue-600'}`}>{m.category}</span>
+                              {m.unit && <span>單位：{m.unit}</span>}
+                              {(m.refMin !== '' || m.refMax !== '') && (
+                                <span>標準：{m.refMin !== '' ? m.refMin : '—'} ~ {m.refMax !== '' ? m.refMax : '—'}</span>
+                              )}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {isCustomOrLegacy && (
+                              <button
+                                onClick={() => { setMergingMetricId(mergingMetricId === m.id ? null : m.id); setMergeTargetId(''); setAddingAliasFor(null); }}
+                                className="text-[11px] font-extrabold text-amber-700 bg-amber-50 hover:bg-amber-100 px-2.5 py-1.5 rounded-xl"
+                              >
+                                合併
+                              </button>
+                            )}
+                            <button
+                              onClick={() => { setAddingAliasFor(addingAliasFor === m.id ? null : m.id); setNewAliasInput(''); setMergingMetricId(null); }}
+                              className="text-[11px] font-extrabold text-blue-600 bg-blue-50 hover:bg-blue-100 px-2.5 py-1.5 rounded-xl"
+                            >
+                              ＋別名
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap gap-1.5 mt-3">
+                          {(m.aliases || []).map((al, i) => (
+                            <span key={i} className="text-[11px] font-medium bg-slate-50 text-slate-600 border border-slate-200/70 px-2 py-0.5 rounded-lg">
+                              {al}
+                            </span>
+                          ))}
+                        </div>
+
+                        {mergingMetricId === m.id && (
+                          <div className="mt-3 pt-3 border-t border-amber-100 space-y-2">
+                            <div className="text-[11px] font-extrabold text-amber-800">將「{m.name}」的歷史資料合併到哪個標準項目？</div>
+                            {mergeSuggestions.length > 0 && (
+                              <div className="flex flex-wrap gap-1.5 items-center">
+                                <span className="text-[10px] font-bold text-amber-600">推薦：</span>
+                                {mergeSuggestions.map(c => (
+                                  <button
+                                    key={c.id}
+                                    onClick={() => setMergeTargetId(c.id)}
+                                    className={`text-[11px] font-extrabold px-2.5 py-1 rounded-full border ${
+                                      mergeTargetId === c.id ? 'bg-amber-500 text-white border-amber-500' : 'bg-white text-amber-700 border-amber-200'
+                                    }`}
+                                  >
+                                    {c.name}
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+                            <div className="flex gap-2">
+                              <select
+                                value={mergeTargetId}
+                                onChange={(e) => setMergeTargetId(e.target.value)}
+                                className="flex-1 text-xs font-bold bg-slate-50 border border-amber-200 rounded-xl px-3 py-2 outline-none"
+                              >
+                                <option value="">-- 選擇目標標準項目 --</option>
+                                {Object.entries(groupedStandardMetrics)
+                                  .filter(([cat]) => cat !== '待整理(舊資料)')
+                                  .map(([cat, list]) => (
+                                    <optgroup key={cat} label={cat}>
+                                      {list.filter(x => x.id !== m.id).map(x => (
+                                        <option key={x.id} value={x.id}>{x.name}{x.unit ? ` (${x.unit})` : ''}</option>
+                                      ))}
+                                    </optgroup>
+                                  ))}
+                              </select>
+                              <button
+                                disabled={!mergeTargetId || isMerging}
+                                onClick={() => handleMergeDictionaryMetric(m)}
+                                className="text-xs font-extrabold bg-amber-500 disabled:bg-slate-300 text-white px-4 py-2 rounded-xl shrink-0"
+                              >
+                                {isMerging ? '合併中...' : '確認合併'}
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        {addingAliasFor === m.id && (
+                          <div className="mt-3 pt-3 border-t border-slate-100 flex gap-2">
+                            <input
+                              type="text"
+                              placeholder="輸入醫院報告上的寫法..."
+                              value={newAliasInput}
+                              onChange={(e) => setNewAliasInput(e.target.value)}
+                              className="flex-1 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 outline-none"
+                            />
+                            <button
+                              onClick={() => handleAddDictionaryAlias(m.id)}
+                              className="text-xs font-extrabold bg-blue-600 text-white px-4 py-2 rounded-xl"
+                            >
+                              儲存
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </main>
-          
-          <nav className="bg-white/85 backdrop-blur-xl border-t border-slate-200/60 fixed bottom-0 w-full max-w-md flex justify-around pb-6 pt-2 shadow-[0_-10px_40px_rgba(0,0,0,0.05)] z-20">
-            <button onClick={() => setActiveTab('dashboard')} className={`flex-1 flex flex-col items-center gap-1.5 transition-all ${activeTab === 'dashboard' ? 'text-blue-600' : 'text-slate-400 hover:text-slate-600'}`}>
+
+          {/* 底部三頁導覽列 */}
+          <nav className="bg-white/90 backdrop-blur-xl border-t border-slate-200/60 fixed bottom-0 w-full max-w-md flex justify-around pb-6 pt-2 shadow-[0_-10px_40px_rgba(0,0,0,0.05)] z-20">
+            <button onClick={() => setActiveTab('dashboard')} className={`flex-1 flex flex-col items-center gap-1 transition-all ${activeTab === 'dashboard' ? 'text-blue-600' : 'text-slate-400 hover:text-slate-600'}`}>
               <div className={`p-1.5 rounded-xl transition-colors ${activeTab === 'dashboard' ? 'bg-blue-50' : ''}`}>
-                <Icon name="insert_chart" size={26} className={activeTab === 'dashboard' ? 'font-bold' : ''} />
+                <Icon name="insert_chart" size={24} />
               </div>
-              <span className={`text-[11px] ${activeTab === 'dashboard' ? 'font-extrabold' : 'font-bold'}`}>健康趨勢</span>
+              <span className="text-[11px] font-extrabold">健康趨勢</span>
             </button>
-            <button onClick={() => setActiveTab('upload')} className={`flex-1 flex flex-col items-center gap-1.5 transition-all ${activeTab === 'upload' ? 'text-blue-600' : 'text-slate-400 hover:text-slate-600'}`}>
+            <button onClick={() => setActiveTab('upload')} className={`flex-1 flex flex-col items-center gap-1 transition-all ${activeTab === 'upload' ? 'text-blue-600' : 'text-slate-400 hover:text-slate-600'}`}>
               <div className={`p-1.5 rounded-xl transition-colors ${activeTab === 'upload' ? 'bg-blue-50' : ''}`}>
-                <Icon name="add_photo_alternate" size={26} className={activeTab === 'upload' ? 'font-bold' : ''} />
+                <Icon name="add_photo_alternate" size={24} />
               </div>
-              <span className={`text-[11px] ${activeTab === 'upload' ? 'font-extrabold' : 'font-bold'}`}>新增報告</span>
+              <span className="text-[11px] font-extrabold">新增報告</span>
+            </button>
+            <button onClick={() => setActiveTab('dictionary')} className={`flex-1 flex flex-col items-center gap-1 transition-all ${activeTab === 'dictionary' ? 'text-blue-600' : 'text-slate-400 hover:text-slate-600'}`}>
+              <div className={`relative p-1.5 rounded-xl transition-colors ${activeTab === 'dictionary' ? 'bg-blue-50' : ''}`}>
+                <Icon name="menu_book" size={24} />
+                {pendingLegacyCount > 0 && (
+                  <span className="absolute -top-0.5 -right-0.5 bg-amber-500 text-white text-[9px] font-extrabold min-w-[16px] h-4 px-1 rounded-full flex items-center justify-center">
+                    {pendingLegacyCount}
+                  </span>
+                )}
+              </div>
+              <span className="text-[11px] font-extrabold">項目字典</span>
             </button>
           </nav>
         </div>
       );
     }
+
     const root = ReactDOM.createRoot(document.getElementById('root'));
     root.render(<App />);
   </script>
